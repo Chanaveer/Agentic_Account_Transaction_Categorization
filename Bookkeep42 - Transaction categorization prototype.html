@@ -1,0 +1,2610 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Meridian Labs — Bookkeep42</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    * { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, sans-serif; background: #f9fafb; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    .fade-in { animation: fadeIn 0.18s ease-out; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+    .slide-in-right { animation: slideInRight 0.22s cubic-bezier(0.16, 1, 0.3, 1); }
+    @keyframes slideInRight { from { transform: translateX(20px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+    .backdrop-fade { animation: backdropFade 0.18s ease-out; }
+    @keyframes backdropFade { from { opacity: 0; } to { opacity: 1; } }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect } = React;
+
+    // ═══════════════════════════════════════════════════════════════════
+    // DATA — canonical dataset, single source of truth
+    // ═══════════════════════════════════════════════════════════════════
+
+    const BUSINESS = {
+      name: 'Meridian Labs, Inc.',
+      short: 'Meridian Labs',
+      type: 'B2B SaaS · Workflow Analytics',
+      period: 'April 2026',
+      closeIn: 4,
+      status: 'Draft',
+    };
+
+    const PERSONAS = {
+      sbo:        { name: 'Spencer Chen',    first: 'Spencer', title: 'Co-founder & CEO',     initials: 'SC', color: 'bg-blue-600'    },
+      bookkeeper: { name: 'Jana Berkankamp', first: 'Jana',    title: 'Bookkeep42 Bookkeeper', initials: 'JB', color: 'bg-violet-600'  },
+      cpa:        { name: 'Michael Torres',  first: 'Michael', title: 'Independent CPA',       initials: 'MT', color: 'bg-emerald-600' },
+    };
+
+    const TRANSACTIONS = [
+      { id:'T01', date:'Apr 1',  memo:'STRIPE TRANSFER APR',   merchant:'Stripe Payout',           amount:42300, dir:'credit', category:'Revenue',              conf:97,   band:'green', status:'auto',             reasoning:'Stripe payouts to Mercury match your 24-month recurring revenue pattern.' },
+      { id:'T02', date:'Apr 1',  memo:'GUSTO PAYROLL 1047',    merchant:'Gusto',                   amount:28400, dir:'debit',  category:'Payroll Expense',       conf:99,   band:'green', status:'auto',             reasoning:'Gusto Payroll rule applied — matched vendor and debit direction.' },
+      { id:'T03', date:'Apr 2',  memo:'AMAZON WEB SVCS*2K4R8', merchant:'Amazon Web Services',     amount:2840,  dir:'debit',  category:'Cost of Goods Sold',    conf:92,   band:'green', status:'resolved',          reasoning:'Spencer confirmed this runs the customer-facing product — infrastructure directly tied to delivery qualifies as COGS.', resolvedBy:'Spencer Chen (SBO)', resolvedNote:'Overridden · Rule saved: AWS → COGS' },
+      { id:'T04', date:'Apr 14', memo:'OPENAI *API APR',        merchant:'OpenAI',                  amount:1200,  dir:'debit',  category:'Software & Technology', conf:61,   band:'amber', status:'pending-review',   reasoning:"OpenAI API costs can be COGS (AI embedded in your product) or Software & Tech (internal use) — I can't determine which without more context.", ambiguity:'COGS vs. OpEx' },
+      { id:'T05', date:'Apr 17', memo:'WIRE TRANSFER - S CHEN', merchant:'Wire to Spencer Chen',    amount:15000, dir:'debit',  category:null,                    conf:null, band:'red',   status:'pending-critical',  reasoning:'Large wire to a name matching the business owner — could be a salary draw, equity distribution, or loan repayment. Each has different accounting and tax treatment.', ambiguity:'Class misalignment risk' },
+      { id:'T06', date:'Apr 19', memo:'STRIPE',                 merchant:'Stripe',                  amount:3100,  dir:'credit', category:null,                    conf:38,   band:'red',   status:'pending-critical',  reasoning:'Inbound Stripe transfer this size is unusual — your typical payouts run $8K–$42K. This may be a chargeback reversal, not new revenue. Treating as revenue would be a sign flip if wrong.', ambiguity:'Sign flip risk' },
+      { id:'T07', date:'Apr 22', memo:'ADP WAGE PYMT 9042',     merchant:'ADP',                     amount:4200,  dir:'debit',  category:null,                    conf:null, band:'red',   status:'pending-critical',  reasoning:'ADP processes both payroll and 1099 contractor payments — the account type determines tax treatment and cannot be inferred from the memo alone.', ambiguity:'Payroll vs. Contract Labor' },
+      { id:'T08', date:'Apr 24', memo:'NOTION LABS INC',        merchant:'Notion',                  amount:800,   dir:'debit',  category:'Software & Technology', conf:71,   band:'amber', status:'pending-review',   reasoning:'Previous Notion charges are $48/month — this is 16× higher. Likely an annual plan or seat expansion, but the amount is unusual enough to confirm before close.', ambiguity:'Same vendor, anomalous amount' },
+      { id:'T09', date:'Apr 24', memo:'GOOGLE *SERVICES',       merchant:'Google',                  amount:480,   dir:'debit',  category:'Advertising',           conf:68,   band:'amber', status:'pending-review',   reasoning:'Google charges appear for both Ads and Workspace. The memo does not distinguish between the two products, and both have appeared from this merchant before.', ambiguity:'Same merchant, two products' },
+      { id:'T10', date:'Apr 27', memo:'CONSULTING SVCS LLC',    merchant:'Consulting Services LLC', amount:8500,  dir:'debit',  category:null,                    conf:null, band:'amber', status:'pending-review',   reasoning:'First transaction from this vendor — no prior history to match. Amount suggests a contractor invoice or agency retainer, but the correct category depends on what work was delivered.', ambiguity:'New vendor, no history' },
+      { id:'T11', date:'Apr 28', memo:'COSTCO WHSE 0847',       merchant:'Costco',                  amount:640,   dir:'debit',  category:'Office Supplies',       conf:63,   band:'amber', status:'pending-review',   reasoning:'Costco purchases are ambiguous — could be office supplies, team meals, or inventory for resale depending on what was bought. Amount is above typical office supply runs.', ambiguity:'Mixed-use merchant' },
+    ];
+
+    const RULES = [
+      { id:'R1', name:'Gusto → Payroll Expense',        vendor:'Gusto',  memoKw:null,  dir:'Debit', category:'Payroll Expense',      createdBy:'Jana Berkankamp',                  created:'Mar 15, 2024', applied:24, lastApplied:'Apr 1, 2026'  },
+      { id:'R2', name:'Google Ads → Advertising',       vendor:'Google', memoKw:'ADS', dir:'Debit', category:'Advertising',           createdBy:'Jana Berkankamp',                  created:'May 2, 2024',  applied:8,  lastApplied:'Apr 4, 2026'  },
+      { id:'R3', name:'WeWork → Rent & Facilities',     vendor:'WeWork', memoKw:null,  dir:'Debit', category:'Rent & Facilities',     createdBy:'Spencer Chen (SBO)',               created:'Apr 28, 2024', applied:18, lastApplied:'Apr 16, 2026' },
+      { id:'R4', name:'GitHub → Software & Technology', vendor:'GitHub', memoKw:null,  dir:'Debit', category:'Software & Technology', createdBy:'AI suggestion · accepted by Jana', created:'Jun 10, 2024', applied:36, lastApplied:'Apr 3, 2026'  },
+    ];
+
+    // Auto-categorized fillers — round out the April ledger to 50 transactions
+    const EXTRA_TRANSACTIONS = [
+      { id:'T12', date:'Apr 1',  memo:'WEWORK COMPANIES INC',     merchant:'WeWork',              amount:4800,  dir:'debit',  category:'Rent & Facilities',     conf:99, band:'green', status:'auto', reasoning:'Rule R3 applied: WeWork → Rent & Facilities.' },
+      { id:'T13', date:'Apr 1',  memo:'JUSTWORKS INC INSURANCE',  merchant:'Justworks',           amount:3100,  dir:'debit',  category:'Employee Benefits',     conf:96, band:'green', status:'auto', reasoning:'Recurring monthly health insurance premium — consistent vendor and amount.' },
+      { id:'T14', date:'Apr 3',  memo:'STRIPE TRANSFER 0403',     merchant:'Stripe Payout',       amount:3200,  dir:'credit', category:'Revenue',               conf:97, band:'green', status:'auto', reasoning:'Stripe payout matches your recurring revenue pattern.' },
+      { id:'T15', date:'Apr 3',  memo:'GITHUB.COM ANNUAL',        merchant:'GitHub',              amount:420,   dir:'debit',  category:'Software & Technology', conf:99, band:'green', status:'auto', reasoning:'Rule R4 applied: GitHub → Software & Technology.' },
+      { id:'T16', date:'Apr 4',  memo:'GOOGLE *ADS APR04',        merchant:'Google Ads',          amount:1840,  dir:'debit',  category:'Advertising',           conf:99, band:'green', status:'auto', reasoning:'Rule R2 applied: Google + ADS keyword → Advertising.' },
+      { id:'T17', date:'Apr 5',  memo:'STRIPE TRANSFER 0405',     merchant:'Stripe Payout',       amount:5800,  dir:'credit', category:'Revenue',               conf:96, band:'green', status:'auto', reasoning:'Stripe payout matches your recurring revenue pattern.' },
+      { id:'T18', date:'Apr 5',  memo:'SLACK TECHNOLOGIES',       merchant:'Slack',               amount:260,   dir:'debit',  category:'Software & Technology', conf:95, band:'green', status:'auto', reasoning:'Recurring SaaS subscription · matches prior months.' },
+      { id:'T19', date:'Apr 6',  memo:'ZOOM COMMUNICATIONS',      merchant:'Zoom',                amount:150,   dir:'debit',  category:'Software & Technology', conf:96, band:'green', status:'auto', reasoning:'Recurring SaaS subscription · matches prior months.' },
+      { id:'T20', date:'Apr 7',  memo:'LINEAR APP',               merchant:'Linear',              amount:180,   dir:'debit',  category:'Software & Technology', conf:94, band:'green', status:'auto', reasoning:'Recurring SaaS subscription · matches prior months.' },
+      { id:'T21', date:'Apr 8',  memo:'STRIPE TRANSFER 0408',     merchant:'Stripe Payout',       amount:4100,  dir:'credit', category:'Revenue',               conf:96, band:'green', status:'auto', reasoning:'Stripe payout matches your recurring revenue pattern.' },
+      { id:'T22', date:'Apr 8',  memo:'LINKEDIN PREMIUM',         merchant:'LinkedIn',            amount:90,    dir:'debit',  category:'Sales & Marketing',     conf:90, band:'green', status:'auto', reasoning:'Sales tooling subscription · consistent with sales-team usage.' },
+      { id:'T23', date:'Apr 9',  memo:'UNITED 016 ATL-SFO',       merchant:'United Airlines',     amount:620,   dir:'debit',  category:'Travel',                conf:94, band:'green', status:'auto', reasoning:'Airline charge · routinely categorized as Travel.' },
+      { id:'T24', date:'Apr 10', memo:'MARRIOTT HOTELS SFO',      merchant:'Marriott',            amount:220,   dir:'debit',  category:'Travel',                conf:93, band:'green', status:'auto', reasoning:'Hotel charge during business trip · Travel.' },
+      { id:'T25', date:'Apr 10', memo:'STRIPE TRANSFER 0410',     merchant:'Stripe Payout',       amount:7200,  dir:'credit', category:'Revenue',               conf:97, band:'green', status:'auto', reasoning:'Stripe payout matches your recurring revenue pattern.' },
+      { id:'T26', date:'Apr 11', memo:'DATADOG INC',              merchant:'Datadog',             amount:290,   dir:'debit',  category:'Software & Technology', conf:96, band:'green', status:'auto', reasoning:'Monitoring SaaS · recurring subscription.' },
+      { id:'T27', date:'Apr 11', memo:'SWEETGREEN #024',          merchant:'Sweetgreen',          amount:180,   dir:'debit',  category:'Meals & Entertainment', conf:88, band:'green', status:'auto', reasoning:'Restaurant charge · consistent with team-meal pattern.' },
+      { id:'T28', date:'Apr 12', memo:'STRIPE TRANSFER 0412',     merchant:'Stripe Payout',       amount:3900,  dir:'credit', category:'Revenue',               conf:96, band:'green', status:'auto', reasoning:'Stripe payout matches your recurring revenue pattern.' },
+      { id:'T29', date:'Apr 12', memo:'META PLATFORMS *ADS',      merchant:'Meta Ads',            amount:580,   dir:'debit',  category:'Advertising',           conf:92, band:'green', status:'auto', reasoning:'Paid social advertising · recurring spend pattern.' },
+      { id:'T30', date:'Apr 12', memo:'STAPLES STORE 0824',       merchant:'Staples',             amount:110,   dir:'debit',  category:'Office & Admin',        conf:90, band:'green', status:'auto', reasoning:'Office supply retailer · routinely Office & Admin.' },
+      { id:'T31', date:'Apr 13', memo:'ANGELLIST ADM REFUND',     merchant:'AngelList',           amount:8400,  dir:'credit', category:'Other Income',          conf:91, band:'green', status:'auto', reasoning:'Refund credit from investor admin platform · Other Income.' },
+      { id:'T32', date:'Apr 14', memo:'STRIPE TRANSFER 0414',     merchant:'Stripe Payout',       amount:5100,  dir:'credit', category:'Revenue',               conf:97, band:'green', status:'auto', reasoning:'Stripe payout matches your recurring revenue pattern.' },
+      { id:'T33', date:'Apr 15', memo:'GUSTO PAYROLL 1052',       merchant:'Gusto',               amount:28400, dir:'debit',  category:'Payroll Expense',       conf:99, band:'green', status:'auto', reasoning:'Rule R1 applied: Gusto → Payroll Expense (mid-month run).' },
+      { id:'T34', date:'Apr 15', memo:'STRIPE TRANSFER 0415',     merchant:'Stripe Payout',       amount:4500,  dir:'credit', category:'Revenue',               conf:97, band:'green', status:'auto', reasoning:'Stripe payout matches your recurring revenue pattern.' },
+      { id:'T35', date:'Apr 16', memo:'VERCEL INC',               merchant:'Vercel',              amount:140,   dir:'debit',  category:'Software & Technology', conf:95, band:'green', status:'auto', reasoning:'Hosting platform · recurring SaaS subscription.' },
+      { id:'T36', date:'Apr 16', memo:'FIGMA INC',                merchant:'Figma',               amount:90,    dir:'debit',  category:'Software & Technology', conf:94, band:'green', status:'auto', reasoning:'Design tool subscription · recurring.' },
+      { id:'T37', date:'Apr 18', memo:'HUBSPOT INC',              merchant:'HubSpot',             amount:800,   dir:'debit',  category:'Sales & Marketing',     conf:92, band:'green', status:'auto', reasoning:'CRM subscription · Sales & Marketing per prior months.' },
+      { id:'T38', date:'Apr 18', memo:'STRIPE TRANSFER 0418',     merchant:'Stripe Payout',       amount:5100,  dir:'credit', category:'Revenue',               conf:97, band:'green', status:'auto', reasoning:'Stripe payout matches your recurring revenue pattern.' },
+      { id:'T39', date:'Apr 19', memo:'1PASSWORD INC',            merchant:'1Password',           amount:80,    dir:'debit',  category:'Software & Technology', conf:94, band:'green', status:'auto', reasoning:'Security tool subscription · recurring.' },
+      { id:'T40', date:'Apr 20', memo:'STRIPE TRANSFER 0420',     merchant:'Stripe Payout',       amount:2800,  dir:'credit', category:'Revenue',               conf:96, band:'green', status:'auto', reasoning:'Stripe payout matches your recurring revenue pattern.' },
+      { id:'T41', date:'Apr 21', memo:'STRIPE TRANSFER 0421',     merchant:'Stripe Payout',       amount:3400,  dir:'credit', category:'Revenue',               conf:96, band:'green', status:'auto', reasoning:'Stripe payout matches your recurring revenue pattern.' },
+      { id:'T42', date:'Apr 22', memo:'LINKEDIN *ADS APR',        merchant:'LinkedIn Ads',        amount:300,   dir:'debit',  category:'Advertising',           conf:91, band:'green', status:'auto', reasoning:'Paid B2B advertising · recurring spend.' },
+      { id:'T43', date:'Apr 23', memo:'DOORDASH *TEAM',           merchant:'DoorDash',            amount:200,   dir:'debit',  category:'Meals & Entertainment', conf:87, band:'green', status:'auto', reasoning:'Food delivery · consistent with team-meal pattern.' },
+      { id:'T44', date:'Apr 24', memo:'STRIPE TRANSFER 0424',     merchant:'Stripe Payout',       amount:2800,  dir:'credit', category:'Revenue',               conf:96, band:'green', status:'auto', reasoning:'Stripe payout matches your recurring revenue pattern.' },
+      { id:'T45', date:'Apr 25', memo:'MAILCHIMP',                merchant:'Mailchimp',           amount:140,   dir:'debit',  category:'Software & Technology', conf:92, band:'green', status:'auto', reasoning:'Email marketing platform · recurring SaaS.' },
+      { id:'T46', date:'Apr 26', memo:'STRIPE TRANSFER 0426',     merchant:'Stripe Payout',       amount:1600,  dir:'credit', category:'Revenue',               conf:96, band:'green', status:'auto', reasoning:'Stripe payout matches your recurring revenue pattern.' },
+      { id:'T47', date:'Apr 27', memo:'LYFT *RIDE',               merchant:'Lyft',                amount:48,    dir:'debit',  category:'Travel',                conf:86, band:'green', status:'auto', reasoning:'Rideshare during business travel · Travel.' },
+      { id:'T48', date:'Apr 28', memo:'AMAZON WEB SVCS*ADD',      merchant:'Amazon Web Services', amount:620,   dir:'debit',  category:'Cost of Goods Sold',    conf:88, band:'green', status:'auto', reasoning:'Additional AWS infrastructure · same vendor as the saved AWS → COGS rule.' },
+      { id:'T49', date:'Apr 30', memo:'STRIPE PROCESSING FEES',   merchant:'Stripe',              amount:180,   dir:'debit',  category:'Payment Processing',    conf:99, band:'green', status:'auto', reasoning:'Stripe transaction processing fees · routine.' },
+      { id:'T50', date:'Apr 30', memo:'MERCURY INTEREST',         merchant:'Mercury Bank',        amount:42,    dir:'credit', category:'Interest Income',       conf:99, band:'green', status:'auto', reasoning:'Monthly interest payment from operating account.' },
+    ];
+
+    const ALL_TRANSACTIONS = [...TRANSACTIONS, ...EXTRA_TRANSACTIONS].sort((a, b) => {
+      const dayA = parseInt(a.date.split(' ')[1], 10);
+      const dayB = parseInt(b.date.split(' ')[1], 10);
+      return dayA - dayB;
+    });
+
+    const CLARIFICATIONS = {
+      T04: {
+        question: 'Is this OpenAI charge powering a feature in your product, or supporting your team’s internal work?',
+        note:     'This determines whether it’s Cost of Goods Sold (customer-facing) or Software & Technology (internal use).',
+        options: [
+          { label: 'It powers our product — customers benefit directly',     category: 'Cost of Goods Sold',    conf: 92 },
+          { label: 'It’s for internal use — team productivity or tooling', category: 'Software & Technology', conf: 88 },
+        ],
+      },
+      T05: {
+        question: 'What is this $15,000 wire to yourself for?',
+        note:     'Each option has different accounting and tax treatment.',
+        options: [
+          { label: 'My salary or regular owner compensation',   category: 'Owner’s Compensation',          conf: 91 },
+          { label: 'A return of capital I invested in the business', category: 'Owner’s Equity / Distribution', conf: 88 },
+          { label: 'Repaying a loan I made to the business',    category: 'Loan Payable',                       conf: 85 },
+        ],
+      },
+      T06: {
+        question: 'Do you recognize this $3,100 incoming Stripe transfer?',
+        note:     'Your typical Stripe payouts run $8K–$42K. An unusually small inbound transfer often signals a reversal.',
+        options: [
+          { label: 'Yes — it’s new revenue from a customer payment',         category: 'Revenue',                   conf: 87 },
+          { label: 'Yes — it’s a chargeback or refund reversed back to us', category: 'Accounts Receivable Offset', conf: 89 },
+        ],
+      },
+      T07: {
+        question: 'Is this ADP payment for employees on your regular payroll, or a contractor?',
+        note:     'W-2 employees and 1099 contractors are taxed differently.',
+        options: [
+          { label: 'Regular payroll — W-2 employees',  category: 'Payroll Expense', conf: 95 },
+          { label: 'Contractor or freelancer — 1099',  category: 'Contract Labor',  conf: 93 },
+        ],
+      },
+      T08: {
+        question: 'This Notion charge is 16× your usual monthly $48. What changed?',
+        note:     'The category stays Software & Technology either way — confirming before close.',
+        options: [
+          { label: 'We upgraded to an annual plan',     category: 'Software & Technology', conf: 91 },
+          { label: 'We added new team members or seats', category: 'Software & Technology', conf: 90 },
+        ],
+      },
+      T09: {
+        question: 'Is this Google charge for advertising or your team’s productivity tools?',
+        note:     'Advertising and internal software are separate expense categories.',
+        options: [
+          { label: 'Google Ads — paid advertising',                 category: 'Advertising',           conf: 94 },
+          { label: 'Google Workspace — team email and documents',  category: 'Software & Technology', conf: 95 },
+        ],
+      },
+      T10: {
+        question: 'What did Consulting Services LLC deliver for this $8,500?',
+        note:     'This is the largest uncategorized item — ~60% of current net income once categorized.',
+        options: [
+          { label: 'Marketing, sales, or growth consulting',    category: 'Sales & Marketing',     conf: 88 },
+          { label: 'Technical work supporting our product directly', category: 'Cost of Goods Sold', conf: 86 },
+          { label: 'General business or operations consulting', category: 'Professional Services', conf: 85 },
+        ],
+      },
+      T11: {
+        question: 'What was the $640 Costco purchase for?',
+        note:     'Costco is a mixed-use merchant — correct category depends on what was purchased.',
+        options: [
+          { label: 'Office supplies for the team',         category: 'Office Supplies',        conf: 91 },
+          { label: 'Food or drinks for a team event',      category: 'Meals & Entertainment',  conf: 89 },
+          { label: 'Inventory or products we sell to customers', category: 'Inventory / COGS', conf: 87 },
+        ],
+      },
+    };
+
+    const CATEGORIES = [
+      'Revenue',
+      'Accounts Receivable Offset',
+      'Cost of Goods Sold',
+      'Inventory / COGS',
+      'Payroll Expense',
+      'Contract Labor',
+      'Owner’s Compensation',
+      'Owner’s Equity / Distribution',
+      'Loan Payable',
+      'Software & Technology',
+      'Advertising',
+      'Sales & Marketing',
+      'Professional Services',
+      'Rent & Facilities',
+      'Office Supplies',
+      'Meals & Entertainment',
+      'Employee Benefits',
+      'Travel',
+      'Payment Processing',
+      'Office & Admin',
+    ];
+
+    const PNL_ROWS = [
+      { group:'REVENUE', label:'Product Revenue',           cur:82900,  prev:79600, ytd:322400, indent:1 },
+      { group:'REVENUE', label:'Other Income',              cur:8400,   prev:8100,  ytd:33200,  indent:1 },
+      { group:'REVENUE', label:'Total Revenue',             cur:91300,  prev:87700, ytd:355600, indent:0, bold:true, sep:true },
+      { group:'COGS',    label:'Cloud Infrastructure',      cur:2840,   prev:2640,  ytd:10960,  indent:1 },
+      { group:'COGS',    label:'Total COGS',                cur:2840,   prev:2640,  ytd:10960,  indent:0, bold:true, sep:true },
+      { group:'GROSS',   label:'Gross Profit',              cur:88460,  prev:85060, ytd:344640, indent:0, bold:true, highlight:true, sep:true },
+      { group:'OPEX',    label:'Payroll',                   cur:56800,  prev:56800, ytd:227200, indent:1, foot:'¹' },
+      { group:'OPEX',    label:'Rent & Facilities',         cur:4800,   prev:4800,  ytd:19200,  indent:1 },
+      { group:'OPEX',    label:'Software & Technology',     cur:3290,   prev:2847,  ytd:12460,  indent:1, warn:true },
+      { group:'OPEX',    label:'Advertising',               cur:3200,   prev:2800,  ytd:12400,  indent:1, warn:true },
+      { group:'OPEX',    label:'Employee Benefits',         cur:3100,   prev:3100,  ytd:12400,  indent:1 },
+      { group:'OPEX',    label:'Sales & Marketing',         cur:890,    prev:890,   ytd:3560,   indent:1 },
+      { group:'OPEX',    label:'Travel',                    cur:840,    prev:0,     ytd:1240,   indent:1 },
+      { group:'OPEX',    label:'Meals & Entertainment',     cur:380,    prev:220,   ytd:920,    indent:1 },
+      { group:'OPEX',    label:'Office & Admin',            cur:750,    prev:134,   ytd:2180,   indent:1, warn:true },
+      { group:'OPEX',    label:'Payment Processing',        cur:180,    prev:160,   ytd:700,    indent:1 },
+      { group:'OPEX',    label:'Total Operating Expenses',  cur:74230,  prev:71751, ytd:292260, indent:0, bold:true, sep:true },
+      { group:'INCOME',  label:'Operating Income',          cur:14230,  prev:13309, ytd:52380,  indent:0, bold:true, highlight:true },
+      { group:'INCOME',  label:'Interest Income',           cur:42,     prev:40,    ytd:162,    indent:1 },
+      { group:'INCOME',  label:'Net Income',                cur:14272,  prev:13349, ytd:52542,  indent:0, bold:true, highlight:true, sep:true },
+    ];
+
+    const ACTIVITY = [
+      { id:1, type:'agent',      text:'Agent categorized 12 new transactions automatically',          time:'2 hrs ago', txId:null  },
+      { id:2, type:'sbo',        text:'Spencer confirmed: Amazon Web Services → Cost of Goods Sold',  time:'3 hrs ago', txId:'T03' },
+      { id:3, type:'rule',       text:'Rule saved: Amazon Web Services → COGS for future charges',    time:'3 hrs ago', txId:null  },
+      { id:4, type:'escalation', text:'Spencer escalated Costco ($640) to bookkeeper for review',     time:'Yesterday', txId:'T11' },
+      { id:5, type:'bookkeeper', text:'Jana sent a question about April rent accruals',               time:'Yesterday', txId:null  },
+      { id:6, type:'agent',      text:'Agent flagged 3 new transactions as needing critical review',  time:'Apr 25',    txId:null  },
+      { id:7, type:'agent',      text:'Agent categorized 8 transactions from Stripe payout sync',     time:'Apr 24',    txId:null  },
+    ];
+
+    // ═══════════════════════════════════════════════════════════════════
+    // HELPERS
+    // ═══════════════════════════════════════════════════════════════════
+
+    const fmt  = (n) => '$' + Math.abs(n).toLocaleString('en-US');
+    const CRITICAL = TRANSACTIONS.filter(t => t.status === 'pending-critical');
+    const REVIEW   = TRANSACTIONS.filter(t => t.status === 'pending-review');
+
+    const roleSuffix = (role) => role === 'sbo' ? ' (SBO)' : role === 'bookkeeper' ? ' (Bookkeeper)' : ' (CPA)';
+
+    // ═══════════════════════════════════════════════════════════════════
+    // ICONS
+    // ═══════════════════════════════════════════════════════════════════
+
+    const Icon = ({ d, className = 'w-4 h-4' }) => (
+      <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+        <path d={d} />
+      </svg>
+    );
+    const IcoHome    = ({c}) => <Icon className={c} d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />;
+    const IcoInbox   = ({c}) => <Icon className={c} d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4" />;
+    const IcoList    = ({c}) => <Icon className={c} d="M4 6h16M4 10h16M4 14h16M4 18h16" />;
+    const IcoChart   = ({c}) => <Icon className={c} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />;
+    const IcoRules   = ({c}) => <Icon className={c} d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />;
+
+    // ═══════════════════════════════════════════════════════════════════
+    // TOP BAR
+    // ═══════════════════════════════════════════════════════════════════
+
+    function TopBar({ role, setRole }) {
+      const p = PERSONAS[role];
+      return (
+        <header className="fixed top-0 left-0 right-0 h-14 bg-white border-b border-gray-200 flex items-center px-4 z-50 gap-3">
+          <div className="flex items-center gap-2 shrink-0" style={{width:192}}>
+            <div className="w-7 h-7 rounded-lg bg-blue-600 flex items-center justify-center shadow-sm">
+              <span className="text-white font-bold text-xs tracking-tight">B</span>
+            </div>
+            <span className="text-gray-900 font-semibold text-sm tracking-tight">bookkeep42</span>
+          </div>
+
+          <div className="flex items-center gap-2 flex-1 min-w-0">
+            <span className="text-sm font-medium text-gray-900 truncate">{BUSINESS.short}</span>
+            <span className="text-gray-300 text-sm">|</span>
+            <button className="text-sm text-gray-500 hover:text-gray-700 flex items-center gap-0.5 transition-colors">
+              {BUSINESS.period}
+              <svg className="w-3 h-3 ml-0.5 opacity-60" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" /></svg>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="text-xs text-gray-400 hidden sm:block">Viewing as</span>
+            <div className="flex rounded-lg overflow-hidden border border-gray-200 text-xs font-medium">
+              {[['sbo','SBO'],['bookkeeper','Bookkeeper'],['cpa','CPA']].map(([r, label]) => (
+                <button
+                  key={r}
+                  onClick={() => setRole(r)}
+                  className={`px-3 py-1.5 transition-all duration-150 ${role === r ? 'bg-blue-600 text-white shadow-inner' : 'bg-white text-gray-600 hover:bg-gray-50'}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <div className={`w-8 h-8 rounded-full ${p.color} flex items-center justify-center text-white text-xs font-semibold shadow-sm`}>
+              {p.initials}
+            </div>
+            <div className="hidden md:block leading-tight">
+              <div className="text-xs font-medium text-gray-900">{p.name}</div>
+              <div className="text-xs text-gray-400">{p.title}</div>
+            </div>
+          </div>
+        </header>
+      );
+    }
+
+    // ═══════════════════════════════════════════════════════════════════
+    // SIDEBAR
+    // ═══════════════════════════════════════════════════════════════════
+
+    const NAV = {
+      sbo: [
+        { id:'home',         label:'Home',             Ico: IcoHome  },
+        { id:'review',       label:'Needs Your Input', Ico: IcoInbox, badge: CRITICAL.length + REVIEW.length },
+        { id:'transactions', label:'Transactions',     Ico: IcoList  },
+        { id:'reports',      label:'Reports',          Ico: IcoChart },
+      ],
+      bookkeeper: [
+        { id:'home',         label:'Home',             Ico: IcoHome  },
+        { id:'transactions', label:'Transactions',     Ico: IcoList  },
+        { id:'review',       label:'Review Queue',     Ico: IcoInbox, badge: CRITICAL.length + REVIEW.length },
+        { id:'reports',      label:'Reports',          Ico: IcoChart },
+        { id:'rules',        label:'Rules',            Ico: IcoRules },
+      ],
+      cpa: [
+        { id:'home',         label:'Home',             Ico: IcoHome  },
+        { id:'reports',      label:'Reports',          Ico: IcoChart },
+        { id:'transactions', label:'Transactions',     Ico: IcoList  },
+      ],
+    };
+
+    function Sidebar({ role, activeTab, setActiveTab }) {
+      const items = NAV[role];
+      return (
+        <aside className="fixed top-14 left-0 bottom-0 bg-white border-r border-gray-200 flex flex-col no-scrollbar z-40" style={{width:192}}>
+          <nav className="flex-1 px-2 pt-3 space-y-0.5 overflow-y-auto no-scrollbar">
+            {items.map(({ id, label, Ico, badge }) => {
+              const active = activeTab === id;
+              return (
+                <button
+                  key={id}
+                  onClick={() => setActiveTab(id)}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm text-left transition-colors duration-100 ${active ? 'bg-blue-50 text-blue-700 font-medium' : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'}`}
+                >
+                  <Ico c={`w-4 h-4 shrink-0 ${active ? 'text-blue-600' : 'text-gray-400'}`} />
+                  <span className="flex-1 truncate">{label}</span>
+                  {badge != null && (
+                    <span className={`text-xs px-1.5 py-0.5 rounded-full font-semibold ${active ? 'bg-blue-100 text-blue-700' : 'bg-red-50 text-red-600'}`}>
+                      {badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+          <div className="px-2 pb-4 border-t border-gray-100 pt-2 space-y-0.5">
+            {['Settings','Help & Support'].map(l => (
+              <button key={l} className="w-full text-left px-3 py-2 text-xs text-gray-400 hover:text-gray-600 hover:bg-gray-50 rounded-lg transition-colors">{l}</button>
+            ))}
+          </div>
+        </aside>
+      );
+    }
+
+    // ═══════════════════════════════════════════════════════════════════
+    // PRE-CLOSE BANNER
+    // ═══════════════════════════════════════════════════════════════════
+
+    function Banner({ role, onCTA }) {
+      const cfg = {
+        sbo: {
+          msg: `April closes in ${BUSINESS.closeIn} days · ${CRITICAL.length + REVIEW.length} transactions need your input before books lock`,
+          sub: 'Errors caught now are free to fix. Errors caught after close cost significantly more.',
+          cta: `Review ${CRITICAL.length} Critical →`,
+        },
+        bookkeeper: {
+          msg: `April closes in ${BUSINESS.closeIn} days · ${CRITICAL.length} critical and ${REVIEW.length} pending transactions unresolved`,
+          sub: 'Uncategorized transactions are excluded from the draft P&L until resolved.',
+          cta: 'Open Review Queue →',
+        },
+        cpa: {
+          msg: 'April 2026 books are in draft — bookkeeper has not finalized. 4 items remain excluded.',
+          sub: 'Reports reflect categorized transactions only. $30,800 in transactions are pending categorization.',
+          cta: 'View Draft Reports →',
+        },
+      }[role];
+
+      return (
+        <div className="bg-amber-50 border-b border-amber-200 px-6 py-3 flex items-start gap-3">
+          <svg className="w-4 h-4 text-amber-500 mt-0.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+          </svg>
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-medium text-amber-900">{cfg.msg}</p>
+            <p className="text-xs text-amber-700 mt-0.5">{cfg.sub}</p>
+          </div>
+          <button
+            onClick={onCTA}
+            className="shrink-0 text-xs font-semibold text-amber-800 bg-amber-100 hover:bg-amber-200 px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap"
+          >
+            {cfg.cta}
+          </button>
+        </div>
+      );
+    }
+
+    // ═══════════════════════════════════════════════════════════════════
+    // SUMMARY CARDS
+    // ═══════════════════════════════════════════════════════════════════
+
+    function MetricCard({ title, value, valueColor, sub, children, onClick, cta }) {
+      return (
+        <div
+          onClick={onClick}
+          className={`bg-white rounded-xl border border-gray-200 p-4 flex flex-col gap-1 transition-all duration-150 ${onClick ? 'cursor-pointer hover:border-blue-300 hover:shadow-sm' : ''}`}
+        >
+          <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">{title}</p>
+          <p className={`text-xl font-bold leading-tight ${valueColor || 'text-gray-900'}`}>{value}</p>
+          {sub && <p className="text-xs text-gray-400">{sub}</p>}
+          {children}
+          {cta && <p className="text-xs text-blue-600 font-semibold mt-1">{cta}</p>}
+        </div>
+      );
+    }
+
+    function ProgressBar({ pct, color = 'bg-blue-500' }) {
+      return (
+        <div className="mt-2">
+          <div className="flex justify-between text-xs text-gray-400 mb-1">
+            <span>Progress</span><span>{pct}%</span>
+          </div>
+          <div className="h-1.5 bg-gray-100 rounded-full overflow-hidden">
+            <div className={`h-full ${color} rounded-full transition-all`} style={{width:`${pct}%`}} />
+          </div>
+        </div>
+      );
+    }
+
+    function SummaryCards({ role, setActiveTab }) {
+      if (role === 'sbo') return (
+        <div className="grid grid-cols-2 gap-3">
+          <MetricCard title="April 2026" value="42 of 50 categorized" sub="Agent handled 42 automatically">
+            <ProgressBar pct={84} />
+          </MetricCard>
+          <MetricCard
+            title="Needs Your Input"
+            value={`${CRITICAL.length + REVIEW.length} items`}
+            valueColor="text-red-600"
+            onClick={() => setActiveTab('review')}
+            cta="Go to Review Queue →"
+          >
+            <div className="flex flex-col gap-1 mt-1">
+              <div className="flex items-center gap-2 text-xs text-gray-600"><span className="w-2 h-2 rounded-full bg-red-400 shrink-0" />{CRITICAL.length} critical — resolve first</div>
+              <div className="flex items-center gap-2 text-xs text-gray-600"><span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" />{REVIEW.length} need review</div>
+            </div>
+          </MetricCard>
+          <MetricCard title="Revenue this month" value={fmt(91300)} valueColor="text-green-600" sub="↑ $3,600 vs March 2026" />
+          <MetricCard title="Expenses this month" value={fmt(74230)} sub="↑ $2,479 vs March 2026" />
+        </div>
+      );
+
+      if (role === 'bookkeeper') return (
+        <div className="grid grid-cols-2 gap-3">
+          <MetricCard title={`${BUSINESS.short} · Apr 2026`} value={`Close in ${BUSINESS.closeIn} days`} valueColor="text-amber-600" sub="Status: Open · Draft books">
+            <div className="mt-2 h-1.5 bg-gray-100 rounded-full overflow-hidden">
+              <div className="h-full bg-amber-400 rounded-full" style={{width:'87%'}} />
+            </div>
+          </MetricCard>
+          <MetricCard
+            title="Review Queue"
+            value={`${CRITICAL.length + REVIEW.length} items`}
+            valueColor="text-red-600"
+            onClick={() => setActiveTab('review')}
+            cta="Open Review Queue →"
+          >
+            <div className="flex flex-col gap-1 mt-1">
+              <div className="flex items-center gap-2 text-xs text-gray-600"><span className="w-2 h-2 rounded-full bg-red-400 shrink-0" />{CRITICAL.length} critical</div>
+              <div className="flex items-center gap-2 text-xs text-gray-600"><span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" />{REVIEW.length} needs review</div>
+              <div className="flex items-center gap-2 text-xs text-gray-600"><span className="w-2 h-2 rounded-full bg-orange-300 shrink-0" />2 escalated by SBO</div>
+            </div>
+          </MetricCard>
+          <MetricCard title="AI Auto-categorized" value="42 / 50 (84%)" sub="Saved ~2.1 hrs of manual review">
+            <ProgressBar pct={84} />
+          </MetricCard>
+          <MetricCard
+            title="Rules Active"
+            value={`${RULES.length} rules saved`}
+            sub="Applied 86× this month"
+            onClick={() => setActiveTab('rules')}
+            cta="View Rules →"
+          />
+        </div>
+      );
+
+      return (
+        <div className="grid grid-cols-2 gap-3">
+          <MetricCard title="Revenue" value={fmt(91300)} valueColor="text-green-600" sub="↑ 4.1% vs March 2026" />
+          <MetricCard title="Net Income" value={fmt(14272)} valueColor="text-green-600" sub="↑ 6.9% vs March 2026" />
+          <MetricCard title="Operating Expenses" value={fmt(74230)} sub="↑ 3.4% vs March 2026" />
+          <MetricCard
+            title="Books Status"
+            value="Draft"
+            valueColor="text-amber-600"
+            sub="4 transactions excluded ($30,800)"
+            onClick={() => setActiveTab('reports')}
+            cta="View Reports →"
+          />
+        </div>
+      );
+    }
+
+    // ═══════════════════════════════════════════════════════════════════
+    // ACTIVITY FEED
+    // ═══════════════════════════════════════════════════════════════════
+
+    const FEED_STYLE = {
+      agent:      { dot:'bg-blue-400',   label:'Agent'       },
+      sbo:        { dot:'bg-indigo-400', label:'SBO'         },
+      rule:       { dot:'bg-green-400',  label:'Rule'        },
+      escalation: { dot:'bg-orange-400', label:'Escalated'   },
+      bookkeeper: { dot:'bg-violet-400', label:'Bookkeeper'  },
+    };
+
+    function ActivityFeed({ role, setActiveTab }) {
+      const items = ACTIVITY.map(a => ({
+        ...a,
+        text: role === 'sbo'
+          ? a.text.replace('Spencer confirmed', 'You confirmed').replace('Spencer escalated', 'You escalated')
+          : a.text,
+      }));
+
+      return (
+        <div>
+          <h3 className="text-sm font-semibold text-gray-900 mb-4">Recent Activity</h3>
+          <div className="relative">
+            <div className="absolute left-1 top-2 bottom-2 w-px bg-gray-100" />
+            <div className="space-y-0">
+              {items.map((item) => {
+                const s = FEED_STYLE[item.type] || FEED_STYLE.agent;
+                return (
+                  <div key={item.id} className="flex gap-4 pb-4 last:pb-0 relative">
+                    <div className={`w-2.5 h-2.5 rounded-full shrink-0 mt-1 relative z-10 ring-2 ring-white ${s.dot}`} />
+                    <div className="flex-1 min-w-0 flex items-start justify-between gap-2">
+                      <p className="text-sm text-gray-700 leading-snug">{item.text}</p>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-xs text-gray-400 whitespace-nowrap">{item.time}</span>
+                        {item.txId && (
+                          <button onClick={() => setActiveTab('review')} className="text-xs text-blue-600 hover:underline whitespace-nowrap">View →</button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // ═══════════════════════════════════════════════════════════════════
+    // RIGHT PANEL
+    // ═══════════════════════════════════════════════════════════════════
+
+    function CloseCard() {
+      const pct = Math.round(((30 - BUSINESS.closeIn) / 30) * 100);
+      return (
+        <div className="bg-white rounded-xl border border-gray-200 p-4">
+          <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">April Close</p>
+          <div className="flex items-end gap-1">
+            <span className="text-3xl font-bold text-gray-900">{BUSINESS.closeIn}</span>
+            <span className="text-sm text-gray-500 mb-1">days left</span>
+          </div>
+          <div className="mt-2 h-1.5 bg-gray-100 rounded-full overflow-hidden">
+            <div className="h-full bg-amber-400 rounded-full transition-all" style={{width:`${pct}%`}} />
+          </div>
+          <p className="text-xs text-gray-400 mt-1.5">Apr 1 — Apr 30, 2026</p>
+        </div>
+      );
+    }
+
+    function RightPanel({ role, setActiveTab }) {
+      if (role === 'sbo') return (
+        <div className="flex flex-col gap-3">
+          <div className="bg-white rounded-xl border border-gray-200 p-4">
+            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3">Your Team</p>
+            <div className="space-y-3">
+              {[
+                { name:'Jana Berkankamp', role:'Bookkeeper', ini:'JB', color:'bg-violet-100 text-violet-700' },
+                { name:'Michael Torres',  role:'Tax / CPA',  ini:'MT', color:'bg-emerald-100 text-emerald-700' },
+              ].map(p => (
+                <div key={p.name} className="flex items-center gap-2.5">
+                  <div className={`w-8 h-8 rounded-full ${p.color} flex items-center justify-center text-xs font-bold shrink-0`}>{p.ini}</div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-xs font-medium text-gray-900 truncate">{p.name}</p>
+                    <p className="text-xs text-gray-400">{p.role}</p>
+                  </div>
+                  <button className="text-xs text-blue-600 hover:underline shrink-0">Contact</button>
+                </div>
+              ))}
+            </div>
+          </div>
+          <CloseCard />
+          <div className="bg-blue-50 rounded-xl border border-blue-100 p-4">
+            <p className="text-xs font-semibold text-blue-800 mb-1">💡 Agent Insight</p>
+            <p className="text-xs text-blue-700 leading-relaxed">AWS costs are up 7% vs last month. If this is COGS, your gross margin held steady at 96.9%.</p>
+          </div>
+        </div>
+      );
+
+      if (role === 'bookkeeper') return (
+        <div className="flex flex-col gap-3">
+          <div className="bg-white rounded-xl border border-gray-200 p-4">
+            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Client</p>
+            <p className="text-sm font-semibold text-gray-900">{BUSINESS.name}</p>
+            <p className="text-xs text-gray-400 mt-0.5">{BUSINESS.type}</p>
+            <div className="mt-2.5 flex gap-2">
+              <span className="text-xs bg-amber-100 text-amber-700 px-2 py-0.5 rounded-full font-medium">Review Needed</span>
+              <span className="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full">24 mo. history</span>
+            </div>
+          </div>
+          <CloseCard />
+          <button
+            onClick={() => setActiveTab('reports')}
+            className="w-full bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold py-2.5 rounded-xl transition-colors"
+          >
+            Finalize Books →
+          </button>
+        </div>
+      );
+
+      return (
+        <div className="flex flex-col gap-3">
+          <div className="bg-white rounded-xl border border-gray-200 p-4">
+            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3">Reports</p>
+            <div className="space-y-2">
+              {['P&L Statement','Balance Sheet','Cash Flow Statement'].map(r => (
+                <div key={r} className="flex items-center justify-between gap-2">
+                  <span className="text-xs text-gray-700 truncate">{r}</span>
+                  <span className="text-xs bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded font-medium shrink-0">Draft</span>
+                </div>
+              ))}
+            </div>
+            <button
+              onClick={() => setActiveTab('reports')}
+              className="mt-3 w-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold py-2 rounded-lg transition-colors"
+            >
+              View Reports →
+            </button>
+          </div>
+          <div className="bg-white rounded-xl border border-gray-200 p-4">
+            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Flagged by You</p>
+            <p className="text-2xl font-bold text-gray-900">0</p>
+            <p className="text-xs text-gray-400 mt-0.5">No items flagged yet this month</p>
+          </div>
+          <div className="bg-amber-50 rounded-xl border border-amber-100 p-4">
+            <p className="text-xs font-semibold text-amber-800 mb-1">⚠ Note</p>
+            <p className="text-xs text-amber-700 leading-relaxed">T10 Consulting ($8,500) is uncategorized and excluded. This represents ~60% of current net income.</p>
+          </div>
+        </div>
+      );
+    }
+
+    // ═══════════════════════════════════════════════════════════════════
+    // HOME TAB
+    // ═══════════════════════════════════════════════════════════════════
+
+    function HomeTab({ role, setActiveTab }) {
+      return (
+        <div className="fade-in">
+          <Banner role={role} onCTA={() => setActiveTab(role === 'cpa' ? 'reports' : 'review')} />
+          <div className="p-6">
+            <div className="mb-5">
+              <h1 className="text-xl font-bold text-gray-900">Welcome, {PERSONAS[role].first}</h1>
+              <p className="text-sm text-gray-400 mt-0.5">{BUSINESS.name} · {BUSINESS.period} · {BUSINESS.status}</p>
+            </div>
+
+            <div className="flex gap-5">
+              <div className="flex-1 min-w-0 flex flex-col gap-6">
+                <SummaryCards role={role} setActiveTab={setActiveTab} />
+
+                {role === 'cpa' ? (
+                  <div className="bg-white rounded-xl border border-gray-200 p-8 text-center">
+                    <div className="w-12 h-12 bg-amber-50 rounded-full flex items-center justify-center mx-auto mb-3">
+                      <svg className="w-5 h-5 text-amber-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
+                    </div>
+                    <p className="text-sm font-medium text-gray-900 mb-1">April 2026 reports are in draft</p>
+                    <p className="text-xs text-gray-500 mb-4 max-w-xs mx-auto">Bookkeeper has not finalized. 4 transactions totaling $30,800 are excluded from the current numbers.</p>
+                    <button
+                      onClick={() => setActiveTab('reports')}
+                      className="bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold px-5 py-2 rounded-lg transition-colors"
+                    >
+                      View Draft Reports →
+                    </button>
+                  </div>
+                ) : (
+                  <div className="bg-white rounded-xl border border-gray-200 p-5">
+                    <ActivityFeed role={role} setActiveTab={setActiveTab} />
+                  </div>
+                )}
+              </div>
+
+              <div className="shrink-0" style={{width:200}}>
+                <RightPanel role={role} setActiveTab={setActiveTab} />
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // ═══════════════════════════════════════════════════════════════════
+    // REVIEW QUEUE — SHARED PIECES
+    // ═══════════════════════════════════════════════════════════════════
+
+    function ConfBadge({ conf, band }) {
+      if (conf == null) {
+        return (
+          <span className="text-xs font-medium text-red-600 bg-red-50 px-1.5 py-0.5 rounded-full whitespace-nowrap">
+            Needs input
+          </span>
+        );
+      }
+      const styles = {
+        green: 'bg-emerald-50 text-emerald-700',
+        amber: 'bg-amber-50 text-amber-700',
+        red:   'bg-red-50 text-red-600',
+      }[band] || 'bg-gray-100 text-gray-500';
+      return (
+        <span className={`text-xs font-semibold px-1.5 py-0.5 rounded-full shrink-0 ${styles}`}>
+          {conf}%
+        </span>
+      );
+    }
+
+    function TxRow({ tx, role, isSelected, onToggleSelect, onOpen }) {
+      const bandBorderMap = {
+        red:   'border-l-red-400',
+        amber: 'border-l-amber-400',
+        green: 'border-l-emerald-400',
+      };
+      const isResolved = tx.status === 'resolved' || tx.status === 'flagged';
+      const isFlagged  = tx.status === 'flagged';
+
+      return (
+        <div
+          className={`flex items-center gap-4 px-5 py-3.5 border-b border-gray-100 border-l-4 ${bandBorderMap[tx.band] || 'border-l-gray-200'} hover:bg-blue-50/40 cursor-pointer transition-colors`}
+          onClick={() => onOpen(tx)}
+        >
+          {role === 'bookkeeper' && (
+            <input
+              type="checkbox"
+              className="w-4 h-4 rounded border-gray-300 text-blue-600 shrink-0"
+              checked={isSelected}
+              onChange={() => onToggleSelect(tx.id)}
+              onClick={e => e.stopPropagation()}
+              disabled={isResolved}
+            />
+          )}
+
+          <div className="w-14 shrink-0">
+            <span className="text-xs text-gray-400">{tx.date}</span>
+          </div>
+
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-medium text-gray-900 truncate">{tx.merchant}</p>
+            <p className="text-xs text-gray-400 font-mono truncate">{tx.memo}</p>
+          </div>
+
+          <div className="w-44 shrink-0 min-w-0">
+            {tx.category ? (
+              <div className="flex items-center gap-1.5">
+                <span className={`text-xs truncate ${isResolved ? 'text-emerald-700 font-medium' : 'text-gray-700'}`}>{tx.category}</span>
+                <ConfBadge conf={tx.conf} band={isResolved ? 'green' : tx.band} />
+              </div>
+            ) : (
+              <span className="text-xs font-semibold text-red-600 flex items-center gap-1">
+                <span className="w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
+                Uncategorized
+              </span>
+            )}
+            {isResolved && tx.resolvedNote && (
+              <p className="text-xs text-gray-400 mt-0.5 truncate">{tx.resolvedNote}</p>
+            )}
+          </div>
+
+          <div className={`w-24 shrink-0 text-sm font-semibold text-right ${tx.dir === 'credit' ? 'text-emerald-600' : 'text-gray-800'}`}>
+            <span>{tx.dir === 'credit' ? '+' : '−'}</span>{fmt(tx.amount)}
+          </div>
+
+          <div className="w-20 shrink-0 text-right">
+            <button
+              className={`text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors ${
+                isFlagged
+                  ? 'text-amber-700 bg-amber-50 hover:bg-amber-100'
+                  : isResolved
+                    ? 'text-gray-500 bg-gray-100 hover:bg-gray-200'
+                    : tx.band === 'red'
+                      ? 'text-red-600 bg-red-50 hover:bg-red-100'
+                      : 'text-blue-600 bg-blue-50 hover:bg-blue-100'
+              }`}
+              onClick={e => { e.stopPropagation(); onOpen(tx); }}
+            >
+              {isResolved ? 'View' : 'Review'}
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    // ═══════════════════════════════════════════════════════════════════
+    // TRANSACTION DRAWER — multi-step state machine
+    //   initial → clarifying → confirmed → rule-saving → done
+    //   initial → flagging → flagged   (CPA path)
+    //   resolved view (read-only) for already-resolved/flagged transactions
+    // ═══════════════════════════════════════════════════════════════════
+
+    function TransactionDrawer({ tx, role, onResolve, onClose }) {
+      const [step, setStep]                 = useState('initial');
+      const [chosenOption, setChosenOption] = useState(null);
+      const [showOverride, setShowOverride] = useState(false);
+      const [overrideCat, setOverrideCat]   = useState(CATEGORIES[0]);
+      const [wantRule, setWantRule]         = useState(true);
+      const [flagReason, setFlagReason]     = useState('');
+
+      useEffect(() => {
+        setStep('initial');
+        setChosenOption(null);
+        setShowOverride(false);
+        setOverrideCat(CATEGORIES[0]);
+        setWantRule(true);
+        setFlagReason('');
+      }, [tx.id]);
+
+      const clarif       = CLARIFICATIONS[tx.id];
+      const persona      = PERSONAS[role];
+      const isResolved   = tx.status === 'resolved' || tx.status === 'flagged';
+      const finalCategory = chosenOption ? chosenOption.category : null;
+      const finalConf     = chosenOption ? chosenOption.conf     : 90;
+
+      const pickOption = (opt) => {
+        setChosenOption(opt);
+        setStep('confirmed');
+      };
+
+      const confirmOverride = () => {
+        setChosenOption({ category: overrideCat, conf: 95, isOverride: true });
+        setShowOverride(false);
+        setStep('confirmed');
+      };
+
+      const saveAndClose = () => {
+        setStep('done');
+        setTimeout(() => {
+          onResolve(tx.id, {
+            category: finalCategory || tx.category,
+            conf: finalConf,
+            band: 'green',
+            status: 'resolved',
+            resolvedBy: persona.name + roleSuffix(role),
+            resolvedNote: wantRule
+              ? `Rule saved: ${tx.merchant} → ${finalCategory || tx.category}`
+              : 'Manually confirmed · no rule',
+            ruleCreated: wantRule,
+          });
+        }, 1400);
+      };
+
+      const flagAndClose = () => {
+        setStep('flagged');
+        setTimeout(() => {
+          onResolve(tx.id, {
+            category: tx.category,
+            conf: tx.conf,
+            band: tx.band,
+            status: 'flagged',
+            resolvedBy: persona.name + ' (CPA)',
+            resolvedNote: `Flagged: "${flagReason.trim()}"`,
+            flagged: true,
+          });
+        }, 1400);
+      };
+
+      const stepFlow = clarif ? ['initial','clarifying','confirmed','rule-saving'] : ['initial','confirmed','rule-saving'];
+      const stepIdx  = stepFlow.indexOf(step);
+      const showProgress = !isResolved && stepIdx >= 0;
+
+      const bandDot = tx.band === 'red' ? 'bg-red-400' : tx.band === 'amber' ? 'bg-amber-400' : 'bg-emerald-400';
+
+      return (
+        <div className="fixed inset-0 z-50 flex justify-end">
+          <div className="absolute inset-0 bg-black/30 backdrop-fade" onClick={onClose} />
+
+          <div className="relative flex flex-col bg-white shadow-2xl overflow-hidden slide-in-right" style={{width: 440, maxWidth: '100%', height: '100%'}}>
+            {/* Drawer header */}
+            <div className="flex items-start justify-between px-5 py-4 border-b border-gray-200 shrink-0">
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2 mb-0.5">
+                  <span className={`w-2 h-2 rounded-full shrink-0 ${bandDot}`} />
+                  <span className="text-sm font-semibold text-gray-900 truncate">{tx.merchant}</span>
+                </div>
+                <p className="text-xs text-gray-400 pl-4 truncate">
+                  <span className="font-mono">{tx.id}</span> · {tx.date} · <span className="font-mono">{tx.memo}</span>
+                </p>
+              </div>
+              <div className="flex items-center gap-3 shrink-0 ml-2">
+                <span className={`text-base font-bold ${tx.dir === 'credit' ? 'text-emerald-600' : 'text-gray-900'}`}>
+                  {tx.dir === 'credit' ? '+' : '−'}{fmt(tx.amount)}
+                </span>
+                <button onClick={onClose} className="w-7 h-7 rounded-full flex items-center justify-center text-gray-400 hover:bg-gray-100 hover:text-gray-700 transition-colors">
+                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            {/* Step progress */}
+            {showProgress && (
+              <div className="flex items-center gap-1 px-5 pt-3 shrink-0">
+                {stepFlow.map((s, i) => (
+                  <div
+                    key={s}
+                    className={`h-1 flex-1 rounded-full transition-all duration-300 ${
+                      i < stepIdx ? 'bg-blue-300' : i === stepIdx ? 'bg-blue-600' : 'bg-gray-200'
+                    }`}
+                  />
+                ))}
+              </div>
+            )}
+
+            {/* Body */}
+            <div className="flex-1 overflow-y-auto no-scrollbar p-5">
+
+              {/* ─── Resolved view ─── */}
+              {isResolved && (
+                <div className="space-y-4 fade-in">
+                  <div className={`flex items-center gap-3 p-4 rounded-xl border ${tx.status === 'flagged' ? 'bg-amber-50 border-amber-200' : 'bg-emerald-50 border-emerald-200'}`}>
+                    <div className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${tx.status === 'flagged' ? 'bg-amber-100' : 'bg-emerald-100'}`}>
+                      {tx.status === 'flagged' ? (
+                        <svg className="w-5 h-5 text-amber-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M3 21v-4m0 0V5a2 2 0 012-2h6.5l1 1H21l-3 6 3 6h-8.5l-1-1H5a2 2 0 00-2 2z" />
+                        </svg>
+                      ) : (
+                        <svg className="w-5 h-5 text-emerald-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                        </svg>
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <p className={`text-sm font-semibold ${tx.status === 'flagged' ? 'text-amber-800' : 'text-emerald-800'}`}>
+                        {tx.status === 'flagged' ? 'Flagged for review' : 'Resolved'}
+                      </p>
+                      <p className={`text-xs mt-0.5 ${tx.status === 'flagged' ? 'text-amber-600' : 'text-emerald-600'}`}>
+                        {tx.resolvedBy || 'System'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="bg-white border border-gray-200 rounded-xl p-4 space-y-2.5">
+                    <div className="flex justify-between items-center">
+                      <span className="text-xs text-gray-400">Category</span>
+                      <span className="text-sm font-semibold text-gray-900">{tx.category || '—'}</span>
+                    </div>
+                    {tx.conf != null && (
+                      <div className="flex justify-between items-center">
+                        <span className="text-xs text-gray-400">Confidence</span>
+                        <ConfBadge conf={tx.conf} band={tx.status === 'resolved' ? 'green' : tx.band} />
+                      </div>
+                    )}
+                    {tx.resolvedNote && (
+                      <div className="flex justify-between items-start gap-3 pt-2 border-t border-gray-100">
+                        <span className="text-xs text-gray-400 shrink-0">Note</span>
+                        <span className="text-xs text-gray-600 text-right">{tx.resolvedNote}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="bg-blue-50 rounded-xl border border-blue-100 p-4">
+                    <p className="text-xs font-semibold text-blue-700 mb-1.5">Agent Analysis</p>
+                    <p className="text-xs text-blue-800 leading-relaxed">{tx.reasoning}</p>
+                  </div>
+
+                  <button onClick={onClose} className="w-full text-sm text-gray-600 hover:text-gray-900 py-2.5 rounded-xl border border-gray-200 hover:border-gray-300 transition-colors">
+                    Close
+                  </button>
+                </div>
+              )}
+
+              {/* ─── Step: initial ─── */}
+              {!isResolved && step === 'initial' && (
+                <div className="space-y-4 fade-in">
+                  <div className="bg-blue-50 rounded-xl border border-blue-100 p-4">
+                    <div className="flex items-center gap-2 mb-2">
+                      <span className="text-xs font-semibold text-blue-700 bg-blue-100 px-2 py-0.5 rounded-full">Agent Analysis</span>
+                    </div>
+                    <p className="text-sm text-blue-900 leading-relaxed">{tx.reasoning}</p>
+                  </div>
+
+                  <div className="bg-white border border-gray-200 rounded-xl p-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-xs text-gray-400 mb-1">Proposed category</p>
+                        <p className={`text-sm font-semibold ${tx.category ? 'text-gray-900' : 'text-red-600'}`}>
+                          {tx.category || 'Uncategorized'}
+                        </p>
+                      </div>
+                      <ConfBadge conf={tx.conf} band={tx.band} />
+                    </div>
+                    {tx.ambiguity && (
+                      <div className="mt-3 pt-3 border-t border-gray-100 flex items-center gap-1.5">
+                        <svg className="w-3.5 h-3.5 text-amber-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                        </svg>
+                        <span className="text-xs text-amber-700 font-medium">{tx.ambiguity}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {showOverride ? (
+                    <div className="bg-white border border-gray-200 rounded-xl p-4 space-y-3 fade-in">
+                      <p className="text-xs font-medium text-gray-600">Select the correct category:</p>
+                      <select
+                        value={overrideCat}
+                        onChange={e => setOverrideCat(e.target.value)}
+                        className="w-full text-sm border border-gray-200 rounded-lg px-3 py-2.5 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                      >
+                        {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+                      </select>
+                      <div className="flex gap-2">
+                        <button onClick={confirmOverride} className="flex-1 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold py-2.5 rounded-lg transition-colors">
+                          Confirm Override
+                        </button>
+                        <button onClick={() => setShowOverride(false)} className="px-4 text-sm text-gray-500 hover:text-gray-700 rounded-lg border border-gray-200 hover:border-gray-300 transition-colors">
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {clarif && (
+                        <button
+                          onClick={() => setStep('clarifying')}
+                          className="w-full bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold py-3 rounded-xl transition-colors flex items-center justify-center gap-2"
+                        >
+                          Help me categorize this
+                          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" /></svg>
+                        </button>
+                      )}
+                      {!clarif && tx.category && (
+                        <button
+                          onClick={() => { setChosenOption({category: tx.category, conf: tx.conf || 90}); setStep('confirmed'); }}
+                          className="w-full bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold py-3 rounded-xl transition-colors"
+                        >
+                          Confirm this category →
+                        </button>
+                      )}
+                      <button
+                        onClick={() => setShowOverride(true)}
+                        className="w-full text-sm text-gray-600 hover:text-gray-800 py-2.5 rounded-xl border border-gray-200 hover:border-gray-300 transition-colors"
+                      >
+                        Override category
+                      </button>
+                      {role === 'cpa' && (
+                        <button
+                          onClick={() => setStep('flagging')}
+                          className="w-full text-sm text-amber-700 bg-amber-50 hover:bg-amber-100 py-2.5 rounded-xl border border-amber-200 transition-colors font-medium"
+                        >
+                          Flag for Bookkeeper
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* ─── Step: clarifying ─── */}
+              {!isResolved && step === 'clarifying' && clarif && (
+                <div className="space-y-4 fade-in">
+                  <div>
+                    <p className="text-xs font-semibold text-blue-600 uppercase tracking-wide mb-2">Agent Question</p>
+                    <p className="text-base font-semibold text-gray-900 leading-snug">{clarif.question}</p>
+                    <p className="text-sm text-gray-500 mt-2 leading-relaxed">{clarif.note}</p>
+                  </div>
+
+                  <div className="space-y-2">
+                    {clarif.options.map((opt, i) => (
+                      <button
+                        key={i}
+                        onClick={() => pickOption(opt)}
+                        className="w-full text-left px-4 py-3.5 rounded-xl border-2 border-gray-200 hover:border-blue-400 hover:bg-blue-50 transition-all duration-150 group"
+                      >
+                        <div className="flex items-start gap-3">
+                          <div className="w-5 h-5 rounded-full border-2 border-gray-300 group-hover:border-blue-500 flex items-center justify-center shrink-0 mt-0.5 transition-colors">
+                            <div className="w-2.5 h-2.5 rounded-full bg-transparent group-hover:bg-blue-500 transition-colors" />
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <p className="text-sm font-medium text-gray-800 group-hover:text-blue-800 leading-snug">{opt.label}</p>
+                            <p className="text-xs text-gray-400 mt-1">→ {opt.category}</p>
+                          </div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+
+                  <button onClick={() => setStep('initial')} className="text-xs text-gray-400 hover:text-gray-600 transition-colors flex items-center gap-1">
+                    <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" /></svg>
+                    Back
+                  </button>
+                </div>
+              )}
+
+              {/* ─── Step: confirmed ─── */}
+              {!isResolved && step === 'confirmed' && chosenOption && (
+                <div className="space-y-4 fade-in">
+                  <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-full bg-emerald-100 flex items-center justify-center shrink-0">
+                      <svg className="w-4 h-4 text-emerald-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                      </svg>
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-xs text-emerald-600 font-medium">Category selected</p>
+                      <p className="text-sm font-bold text-emerald-900 truncate">{chosenOption.category}</p>
+                    </div>
+                    <ConfBadge conf={chosenOption.conf} band="green" />
+                  </div>
+
+                  <div className="bg-blue-50 rounded-xl border border-blue-100 p-4">
+                    <p className="text-xs font-semibold text-blue-700 mb-1">P&L Impact</p>
+                    <p className="text-xs text-blue-800 leading-relaxed">
+                      {chosenOption.category === 'Cost of Goods Sold' || chosenOption.category === 'Inventory / COGS'
+                        ? `Recording this as ${chosenOption.category} reduces gross profit by ${fmt(tx.amount)} and reflects direct delivery cost.`
+                        : chosenOption.category === 'Revenue'
+                          ? `Adds ${fmt(tx.amount)} to April revenue. Total revenue moves to ${fmt(91300 + tx.amount)}.`
+                          : chosenOption.category === 'Accounts Receivable Offset'
+                            ? `Treated as a chargeback reversal — reduces accounts receivable rather than booking new revenue.`
+                            : `Recorded as ${chosenOption.category} — an operating expense reducing net income by ${fmt(tx.amount)}.`
+                      }
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <button
+                      onClick={() => setStep('rule-saving')}
+                      className="w-full bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold py-3 rounded-xl transition-colors"
+                    >
+                      Confirm & Save →
+                    </button>
+                    <button
+                      onClick={() => { setChosenOption(null); setStep(clarif ? 'clarifying' : 'initial'); }}
+                      className="text-xs text-gray-400 hover:text-gray-600 transition-colors flex items-center gap-1 mx-auto"
+                    >
+                      <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" /></svg>
+                      Change my answer
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* ─── Step: rule-saving ─── */}
+              {!isResolved && step === 'rule-saving' && chosenOption && (
+                <div className="space-y-4 fade-in">
+                  <div>
+                    <p className="text-sm font-semibold text-gray-900 mb-1">Save a rule for future transactions?</p>
+                    <p className="text-xs text-gray-500 leading-relaxed">Rules let the agent automatically categorize similar transactions next month — no review needed.</p>
+                  </div>
+
+                  <div className="bg-white border border-gray-200 rounded-xl p-4">
+                    <div className="text-xs font-medium text-gray-400 uppercase tracking-wide mb-2">Proposed rule</div>
+                    <div className="flex items-center gap-2 text-sm flex-wrap">
+                      <span className="text-gray-700 font-medium">{tx.merchant}</span>
+                      <svg className="w-4 h-4 text-gray-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" /></svg>
+                      <span className="text-blue-700 font-semibold">{chosenOption.category}</span>
+                    </div>
+                    <div className="text-xs text-gray-400 mt-1.5">{tx.dir === 'debit' ? 'Debit' : 'Credit'} transactions · applies automatically</div>
+                  </div>
+
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => setWantRule(true)}
+                      className={`flex-1 py-2.5 rounded-xl text-sm font-medium border-2 transition-colors ${wantRule ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-gray-200 text-gray-500 hover:border-gray-300'}`}
+                    >
+                      Yes, save rule
+                    </button>
+                    <button
+                      onClick={() => setWantRule(false)}
+                      className={`flex-1 py-2.5 rounded-xl text-sm font-medium border-2 transition-colors ${!wantRule ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-gray-200 text-gray-500 hover:border-gray-300'}`}
+                    >
+                      No, just this once
+                    </button>
+                  </div>
+
+                  <button
+                    onClick={saveAndClose}
+                    className="w-full bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold py-3 rounded-xl transition-colors"
+                  >
+                    Done →
+                  </button>
+                </div>
+              )}
+
+              {/* ─── Step: done ─── */}
+              {step === 'done' && (
+                <div className="flex flex-col items-center justify-center py-16 text-center fade-in">
+                  <div className="w-16 h-16 rounded-full bg-emerald-100 flex items-center justify-center mb-4">
+                    <svg className="w-8 h-8 text-emerald-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                    </svg>
+                  </div>
+                  <p className="text-lg font-bold text-gray-900 mb-1">Transaction categorized</p>
+                  <p className="text-sm text-gray-500">{finalCategory || tx.category}</p>
+                  {wantRule && <p className="text-xs text-emerald-600 mt-3 font-medium">✓ Rule saved for future transactions</p>}
+                </div>
+              )}
+
+              {/* ─── Step: flagging (CPA) ─── */}
+              {step === 'flagging' && (
+                <div className="space-y-4 fade-in">
+                  <div>
+                    <p className="text-sm font-semibold text-gray-900 mb-1">Flag for Bookkeeper</p>
+                    <p className="text-xs text-gray-500">Jana will be notified and can address this before April closes.</p>
+                  </div>
+                  <div>
+                    <label className="text-xs font-medium text-gray-600 block mb-1.5">Reason (required)</label>
+                    <textarea
+                      value={flagReason}
+                      onChange={e => setFlagReason(e.target.value)}
+                      placeholder="e.g. This looks like a balance sheet item, not P&L..."
+                      rows={4}
+                      className="w-full text-sm border border-gray-200 rounded-xl px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-amber-500 focus:border-transparent resize-none leading-relaxed"
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <button
+                      onClick={flagAndClose}
+                      disabled={!flagReason.trim()}
+                      className={`w-full py-3 rounded-xl text-sm font-semibold transition-colors ${flagReason.trim() ? 'bg-amber-500 hover:bg-amber-600 text-white' : 'bg-gray-100 text-gray-400 cursor-not-allowed'}`}
+                    >
+                      Send Flag to Bookkeeper →
+                    </button>
+                    <button onClick={() => setStep('initial')} className="text-xs text-gray-400 hover:text-gray-600 transition-colors flex items-center gap-1 mx-auto">
+                      <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" /></svg>
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* ─── Step: flagged (CPA) ─── */}
+              {step === 'flagged' && (
+                <div className="flex flex-col items-center justify-center py-16 text-center fade-in">
+                  <div className="w-16 h-16 rounded-full bg-amber-100 flex items-center justify-center mb-4">
+                    <svg className="w-8 h-8 text-amber-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M3 21v-4m0 0V5a2 2 0 012-2h6.5l1 1H21l-3 6 3 6h-8.5l-1-1H5a2 2 0 00-2 2z" />
+                    </svg>
+                  </div>
+                  <p className="text-lg font-bold text-gray-900 mb-1">Flagged for Jana</p>
+                  <p className="text-sm text-gray-500">Your note has been sent to the bookkeeper</p>
+                </div>
+              )}
+
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // ═══════════════════════════════════════════════════════════════════
+    // REVIEW QUEUE TAB
+    // ═══════════════════════════════════════════════════════════════════
+
+    function ReviewQueueTab({ role, demoResolved, drawerTx, openDrawer, closeDrawer, handleResolve, selectedIds, setSelectedIds, setActiveTab }) {
+      const [filter, setFilter] = useState('all');
+      const [explanationStep, setExplanationStep] = useState('closed');
+      const [explanationText, setExplanationText] = useState(
+        'We had a team outing on Apr 28th. Expenses on that day were most likely Food & Drinks for the team event.'
+      );
+
+      const effectiveTxns = TRANSACTIONS.map(tx => {
+        const r = demoResolved[tx.id];
+        return r ? { ...tx, ...r } : tx;
+      });
+
+      const queue = effectiveTxns.filter(t => t.status !== 'auto');
+
+      const submitExplanation = () => {
+        handleResolve('T11', {
+          category: 'Meals & Entertainment',
+          conf: 95,
+          band: 'green',
+          status: 'auto',
+          resolvedBy: 'Spencer Chen (SBO)',
+          resolvedNote: 'Auto-categorized from your explanation',
+        });
+        setExplanationStep('confirmed');
+      };
+      const criticalGroup = queue.filter(t => t.band === 'red'   && t.status !== 'resolved' && t.status !== 'flagged');
+      const reviewGroup   = queue.filter(t => t.band === 'amber' && t.status !== 'resolved' && t.status !== 'flagged');
+      const resolvedGroup = queue.filter(t => t.status === 'resolved' || t.status === 'flagged');
+
+      const totalPending = criticalGroup.length + reviewGroup.length;
+      const allPending   = [...criticalGroup, ...reviewGroup];
+
+      const toggleSelect = (id) => {
+        setSelectedIds(prev => {
+          const next = new Set(prev);
+          if (next.has(id)) next.delete(id);
+          else next.add(id);
+          return next;
+        });
+      };
+
+      const toggleSelectAll = () => {
+        if (allPending.length === 0) return;
+        const allSelected = allPending.every(t => selectedIds.has(t.id));
+        if (allSelected) {
+          setSelectedIds(new Set());
+        } else {
+          setSelectedIds(new Set(allPending.map(t => t.id)));
+        }
+      };
+
+      const showCritical = filter === 'all' || filter === 'critical';
+      const showReview   = filter === 'all' || filter === 'review';
+      const showResolved = filter === 'all' || filter === 'resolved';
+
+      const SectionHeader = ({ band, label, count }) => {
+        const styles = {
+          red:   { dot: 'bg-red-400',     bg: 'bg-red-50/50',     text: 'text-red-700',     badge: 'bg-red-100 text-red-700' },
+          amber: { dot: 'bg-amber-400',   bg: 'bg-amber-50/50',   text: 'text-amber-700',   badge: 'bg-amber-100 text-amber-700' },
+          green: { dot: 'bg-emerald-400', bg: 'bg-emerald-50/50', text: 'text-emerald-700', badge: 'bg-emerald-100 text-emerald-700' },
+        }[band];
+        return (
+          <div className={`flex items-center gap-2 px-5 py-2.5 ${styles.bg} border-b border-t border-gray-200`}>
+            <span className={`w-2 h-2 rounded-full shrink-0 ${styles.dot}`} />
+            <span className={`text-xs font-semibold uppercase tracking-wide ${styles.text}`}>{label}</span>
+            <span className={`text-xs font-semibold px-1.5 py-0.5 rounded-full ${styles.badge}`}>{count}</span>
+          </div>
+        );
+      };
+
+      const EmptyRow = ({ label }) => (
+        <div className="px-5 py-6 text-center text-sm text-gray-400 border-b border-gray-100">
+          No {label} items
+        </div>
+      );
+
+      return (
+        <div className="fade-in">
+          <Banner role={role} onCTA={() => {}} />
+
+          {/* Page header */}
+          <div className="px-6 pt-5 pb-4 bg-white border-b border-gray-200">
+            <div className="flex items-start justify-between mb-4 gap-4">
+              <div className="min-w-0">
+                <h1 className="text-lg font-bold text-gray-900">
+                  {role === 'sbo' ? 'Needs Your Input' : role === 'bookkeeper' ? 'Review Queue' : 'Transactions to Review'}
+                </h1>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  {totalPending > 0
+                    ? `${criticalGroup.length} critical · ${reviewGroup.length} needs review · ${resolvedGroup.length} resolved`
+                    : `All transactions resolved · ${resolvedGroup.length} item${resolvedGroup.length === 1 ? '' : 's'}`}
+                </p>
+              </div>
+              {role === 'bookkeeper' && allPending.length > 0 && (
+                <label className="flex items-center gap-2 text-xs text-gray-500 cursor-pointer shrink-0 select-none">
+                  <input
+                    type="checkbox"
+                    className="w-4 h-4 rounded text-blue-600"
+                    checked={allPending.every(t => selectedIds.has(t.id))}
+                    onChange={toggleSelectAll}
+                  />
+                  Select all pending
+                </label>
+              )}
+              {role === 'sbo' && (
+                <button
+                  onClick={() => setExplanationStep('editing')}
+                  className="bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold px-4 py-2 rounded-lg transition-colors flex items-center gap-1.5 shrink-0"
+                >
+                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
+                  </svg>
+                  Provide Explanation
+                </button>
+              )}
+            </div>
+
+            {/* Filter pills */}
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {[
+                { key: 'all',      label: 'All',          count: queue.length },
+                { key: 'critical', label: 'Critical',     count: criticalGroup.length },
+                { key: 'review',   label: 'Needs Review', count: reviewGroup.length },
+                { key: 'resolved', label: 'Resolved',     count: resolvedGroup.length },
+              ].map(({ key, label, count }) => (
+                <button
+                  key={key}
+                  onClick={() => setFilter(key)}
+                  className={`flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-full transition-colors ${
+                    filter === key
+                      ? 'bg-blue-600 text-white'
+                      : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                  }`}
+                >
+                  {label}
+                  <span className={`text-xs px-1.5 py-0.5 rounded-full font-semibold ${filter === key ? 'bg-white/25 text-white' : 'bg-white text-gray-500'}`}>
+                    {count}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Table column header */}
+          <div className="flex items-center gap-4 px-5 py-2.5 bg-gray-50 border-b border-gray-200">
+            {role === 'bookkeeper' && <div className="w-4 shrink-0" />}
+            <div className="w-14 shrink-0 text-xs font-medium text-gray-400 uppercase tracking-wide">Date</div>
+            <div className="flex-1 text-xs font-medium text-gray-400 uppercase tracking-wide">Transaction</div>
+            <div className="w-44 shrink-0 text-xs font-medium text-gray-400 uppercase tracking-wide">Category</div>
+            <div className="w-24 shrink-0 text-xs font-medium text-gray-400 uppercase tracking-wide text-right">Amount</div>
+            <div className="w-20 shrink-0" />
+          </div>
+
+          {/* Rows */}
+          <div className="bg-white">
+            {showCritical && (
+              <>
+                <SectionHeader band="red" label="Critical · Resolve First" count={criticalGroup.length} />
+                {criticalGroup.length === 0
+                  ? <EmptyRow label="critical" />
+                  : criticalGroup.map(tx => (
+                      <TxRow key={tx.id} tx={tx} role={role} isSelected={selectedIds.has(tx.id)} onToggleSelect={toggleSelect} onOpen={openDrawer} />
+                    ))
+                }
+              </>
+            )}
+
+            {showReview && (
+              <>
+                <SectionHeader band="amber" label="Needs Review" count={reviewGroup.length} />
+                {reviewGroup.length === 0
+                  ? <EmptyRow label="needs review" />
+                  : reviewGroup.map(tx => (
+                      <TxRow key={tx.id} tx={tx} role={role} isSelected={selectedIds.has(tx.id)} onToggleSelect={toggleSelect} onOpen={openDrawer} />
+                    ))
+                }
+              </>
+            )}
+
+            {showResolved && (
+              <>
+                <SectionHeader band="green" label="Resolved" count={resolvedGroup.length} />
+                {resolvedGroup.length === 0
+                  ? <EmptyRow label="resolved" />
+                  : resolvedGroup.map(tx => (
+                      <TxRow key={tx.id} tx={tx} role={role} isSelected={false} onToggleSelect={() => {}} onOpen={openDrawer} />
+                    ))
+                }
+              </>
+            )}
+          </div>
+
+          {/* Spacer for bulk bar */}
+          {role === 'bookkeeper' && selectedIds.size > 0 && <div className="h-20" />}
+
+          {/* Bulk action bar */}
+          {role === 'bookkeeper' && selectedIds.size > 0 && (
+            <div className="fixed bottom-0 right-0 bg-blue-600 text-white px-6 py-3 flex items-center gap-3 shadow-2xl z-30 fade-in" style={{left:192}}>
+              <span className="text-sm font-semibold">{selectedIds.size} transaction{selectedIds.size > 1 ? 's' : ''} selected</span>
+              <div className="flex-1" />
+              <button className="bg-white text-blue-700 text-xs font-semibold px-4 py-2 rounded-lg hover:bg-blue-50 transition-colors">
+                Mark as Reviewed
+              </button>
+              <button className="bg-white/15 text-white text-xs font-semibold px-4 py-2 rounded-lg hover:bg-white/25 transition-colors">
+                Assign to SBO
+              </button>
+              <button onClick={() => setSelectedIds(new Set())} className="text-white/70 text-xs hover:text-white transition-colors px-2">
+                Clear
+              </button>
+            </div>
+          )}
+
+          {/* Drawer overlay */}
+          {drawerTx && (
+            <TransactionDrawer
+              tx={drawerTx}
+              role={role}
+              onResolve={handleResolve}
+              onClose={closeDrawer}
+            />
+          )}
+
+          {/* Provide Explanation modal — editing step */}
+          {explanationStep === 'editing' && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+              <div className="absolute inset-0 bg-black/40 backdrop-fade" onClick={() => setExplanationStep('closed')} />
+              <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-md fade-in">
+                <div className="px-6 py-5 border-b border-gray-200">
+                  <h2 className="text-lg font-bold text-gray-900">Provide Explanation</h2>
+                  <p className="text-xs text-gray-500 mt-1 leading-relaxed">
+                    Help the agent understand context for any unclear transactions this period.
+                  </p>
+                </div>
+                <div className="px-6 py-5">
+                  <textarea
+                    value={explanationText}
+                    onChange={e => setExplanationText(e.target.value)}
+                    rows={5}
+                    className="w-full text-sm border border-gray-200 rounded-xl px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none leading-relaxed"
+                  />
+                </div>
+                <div className="px-6 py-4 border-t border-gray-200 flex items-center justify-end gap-2">
+                  <button
+                    onClick={() => setExplanationStep('closed')}
+                    className="text-sm text-gray-600 hover:text-gray-900 font-medium px-4 py-2 rounded-lg transition-colors"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    onClick={submitExplanation}
+                    className="bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold px-5 py-2 rounded-lg transition-colors"
+                  >
+                    Submit
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Provide Explanation modal — confirmation step */}
+          {explanationStep === 'confirmed' && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+              <div className="absolute inset-0 bg-black/40 backdrop-fade" onClick={() => setExplanationStep('closed')} />
+              <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-md fade-in">
+                <div className="p-6 text-center">
+                  <div className="w-12 h-12 rounded-full bg-emerald-100 flex items-center justify-center mx-auto mb-3">
+                    <svg className="w-6 h-6 text-emerald-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                    </svg>
+                  </div>
+                  <h2 className="text-lg font-bold text-gray-900 mb-2">Transaction auto-categorized</h2>
+                  <p className="text-sm text-gray-600 leading-relaxed">
+                    The Costco transaction on Apr 28 has been automatically categorized as{' '}
+                    <span className="font-semibold text-gray-900">Meals & Entertainment</span> based on your explanation.
+                  </p>
+                </div>
+                <div className="px-6 py-4 border-t border-gray-200 flex justify-center">
+                  <button
+                    onClick={() => setExplanationStep('closed')}
+                    className="bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold px-10 py-2 rounded-lg transition-colors"
+                  >
+                    OK
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    // ═══════════════════════════════════════════════════════════════════
+    // TRANSACTIONS TAB — full ledger
+    // ═══════════════════════════════════════════════════════════════════
+
+    function StatusBadge({ status }) {
+      const cfg = {
+        'auto':             { label: 'Auto',     bg: 'bg-gray-100',   text: 'text-gray-600',    dot: 'bg-gray-400' },
+        'pending-critical': { label: 'Critical', bg: 'bg-red-50',     text: 'text-red-700',     dot: 'bg-red-400' },
+        'pending-review':   { label: 'Review',   bg: 'bg-amber-50',   text: 'text-amber-700',   dot: 'bg-amber-400' },
+        'resolved':         { label: 'Resolved', bg: 'bg-emerald-50', text: 'text-emerald-700', dot: 'bg-emerald-500' },
+        'flagged':          { label: 'Flagged',  bg: 'bg-amber-50',   text: 'text-amber-700',   dot: 'bg-amber-500' },
+      }[status] || { label: status, bg: 'bg-gray-100', text: 'text-gray-600', dot: 'bg-gray-400' };
+      return (
+        <span className={`inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full whitespace-nowrap ${cfg.bg} ${cfg.text}`}>
+          <span className={`w-1.5 h-1.5 rounded-full ${cfg.dot}`} />
+          {cfg.label}
+        </span>
+      );
+    }
+
+    function LedgerRow({ tx, role, isSelected, onToggleSelect, onOpen }) {
+      return (
+        <div
+          className="flex items-center gap-4 px-5 py-3 border-b border-gray-100 hover:bg-blue-50/30 cursor-pointer transition-colors"
+          onClick={() => onOpen(tx)}
+        >
+          {role === 'bookkeeper' && (
+            <input
+              type="checkbox"
+              className="w-4 h-4 rounded border-gray-300 text-blue-600 shrink-0"
+              checked={isSelected}
+              onChange={() => onToggleSelect(tx.id)}
+              onClick={e => e.stopPropagation()}
+            />
+          )}
+          <div className="w-14 shrink-0">
+            <span className="text-xs text-gray-500">{tx.date}</span>
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-medium text-gray-900 truncate">{tx.merchant}</p>
+            <p className="text-xs text-gray-400 font-mono truncate">{tx.memo}</p>
+          </div>
+          <div className="w-44 shrink-0 min-w-0 flex items-center gap-1.5">
+            {tx.category ? (
+              <>
+                <span className="text-xs text-gray-700 truncate">{tx.category}</span>
+                <ConfBadge conf={tx.conf} band={tx.status === 'resolved' ? 'green' : tx.band} />
+              </>
+            ) : (
+              <span className="text-xs font-semibold text-red-600 flex items-center gap-1">
+                <span className="w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
+                Uncategorized
+              </span>
+            )}
+          </div>
+          <div className={`w-24 shrink-0 text-sm font-semibold text-right ${tx.dir === 'credit' ? 'text-emerald-600' : 'text-gray-800'}`}>
+            <span>{tx.dir === 'credit' ? '+' : '−'}</span>{fmt(tx.amount)}
+          </div>
+          <div className="w-24 shrink-0 flex justify-end">
+            <StatusBadge status={tx.status} />
+          </div>
+        </div>
+      );
+    }
+
+    function TransactionsTab({ role, demoResolved, drawerTx, openDrawer, closeDrawer, handleResolve, selectedIds, setSelectedIds }) {
+      const [search, setSearch]                 = useState('');
+      const [statusFilter, setStatusFilter]     = useState('all');
+      const [categoryFilter, setCategoryFilter] = useState('all');
+
+      const effectiveTxns = ALL_TRANSACTIONS.map(tx => {
+        const r = demoResolved[tx.id];
+        return r ? { ...tx, ...r } : tx;
+      });
+
+      const uniqueCategories = [...new Set(effectiveTxns.map(t => t.category).filter(Boolean))].sort();
+
+      const filtered = effectiveTxns.filter(tx => {
+        if (search.trim()) {
+          const q = search.toLowerCase();
+          const hit =
+            tx.merchant.toLowerCase().includes(q) ||
+            tx.memo.toLowerCase().includes(q) ||
+            (tx.category || '').toLowerCase().includes(q) ||
+            tx.id.toLowerCase().includes(q);
+          if (!hit) return false;
+        }
+        if (statusFilter !== 'all') {
+          if (statusFilter === 'pending') {
+            if (!tx.status.startsWith('pending')) return false;
+          } else if (tx.status !== statusFilter) {
+            return false;
+          }
+        }
+        if (categoryFilter !== 'all' && tx.category !== categoryFilter) return false;
+        return true;
+      });
+
+      const hasFilters = search.trim() || statusFilter !== 'all' || categoryFilter !== 'all';
+
+      const toggleSelect = (id) => {
+        setSelectedIds(prev => {
+          const next = new Set(prev);
+          if (next.has(id)) next.delete(id);
+          else next.add(id);
+          return next;
+        });
+      };
+
+      const clearFilters = () => {
+        setSearch('');
+        setStatusFilter('all');
+        setCategoryFilter('all');
+      };
+
+      return (
+        <div className="fade-in">
+          {/* Page header */}
+          <div className="px-6 pt-5 pb-4 bg-white border-b border-gray-200">
+            <div className="flex items-start justify-between mb-4 gap-4">
+              <div className="min-w-0">
+                <h1 className="text-lg font-bold text-gray-900">Transactions</h1>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  {filtered.length === effectiveTxns.length
+                    ? `${effectiveTxns.length} transactions · ${BUSINESS.period}`
+                    : `${filtered.length} of ${effectiveTxns.length} transactions · ${BUSINESS.period}`}
+                </p>
+              </div>
+              <button className="text-xs text-gray-500 hover:text-gray-700 flex items-center gap-1.5 px-3 py-1.5 border border-gray-200 hover:border-gray-300 rounded-lg transition-colors shrink-0">
+                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                </svg>
+                Export CSV
+              </button>
+            </div>
+
+            {/* Filter row */}
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="relative flex-1 min-w-[200px] max-w-md">
+                <svg className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                </svg>
+                <input
+                  type="text"
+                  placeholder="Search merchant, memo, or category..."
+                  value={search}
+                  onChange={e => setSearch(e.target.value)}
+                  className="w-full text-sm bg-gray-50 border border-gray-200 rounded-lg pl-9 pr-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent focus:bg-white transition-colors"
+                />
+              </div>
+
+              <select
+                value={statusFilter}
+                onChange={e => setStatusFilter(e.target.value)}
+                className="text-sm bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent focus:bg-white transition-colors"
+              >
+                <option value="all">All statuses</option>
+                <option value="auto">Auto-categorized</option>
+                <option value="pending">Needs review</option>
+                <option value="resolved">Resolved</option>
+                <option value="flagged">Flagged</option>
+              </select>
+
+              <select
+                value={categoryFilter}
+                onChange={e => setCategoryFilter(e.target.value)}
+                className="text-sm bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent focus:bg-white transition-colors"
+                style={{maxWidth: 200}}
+              >
+                <option value="all">All categories</option>
+                {uniqueCategories.map(cat => (
+                  <option key={cat} value={cat}>{cat}</option>
+                ))}
+              </select>
+
+              {hasFilters && (
+                <button onClick={clearFilters} className="text-xs text-blue-600 hover:underline ml-1">
+                  Clear filters
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Column header */}
+          <div className="flex items-center gap-4 px-5 py-2.5 bg-gray-50 border-b border-gray-200">
+            {role === 'bookkeeper' && <div className="w-4 shrink-0" />}
+            <div className="w-14 shrink-0 text-xs font-medium text-gray-400 uppercase tracking-wide">Date</div>
+            <div className="flex-1 text-xs font-medium text-gray-400 uppercase tracking-wide">Transaction</div>
+            <div className="w-44 shrink-0 text-xs font-medium text-gray-400 uppercase tracking-wide">Category</div>
+            <div className="w-24 shrink-0 text-xs font-medium text-gray-400 uppercase tracking-wide text-right">Amount</div>
+            <div className="w-24 shrink-0 text-xs font-medium text-gray-400 uppercase tracking-wide text-right">Status</div>
+          </div>
+
+          {/* Rows */}
+          <div className="bg-white">
+            {filtered.length === 0 ? (
+              <div className="px-5 py-16 text-center">
+                <p className="text-sm text-gray-500 mb-2">No transactions match your filters</p>
+                {hasFilters && (
+                  <button onClick={clearFilters} className="text-xs text-blue-600 hover:underline">Clear all filters</button>
+                )}
+              </div>
+            ) : (
+              filtered.map(tx => (
+                <LedgerRow
+                  key={tx.id}
+                  tx={tx}
+                  role={role}
+                  isSelected={selectedIds.has(tx.id)}
+                  onToggleSelect={toggleSelect}
+                  onOpen={openDrawer}
+                />
+              ))
+            )}
+          </div>
+
+          {/* Spacer for bulk bar */}
+          {role === 'bookkeeper' && selectedIds.size > 0 && <div className="h-20" />}
+
+          {/* Bulk action bar (bookkeeper) */}
+          {role === 'bookkeeper' && selectedIds.size > 0 && (
+            <div className="fixed bottom-0 right-0 bg-blue-600 text-white px-6 py-3 flex items-center gap-3 shadow-2xl z-30 fade-in" style={{left:192}}>
+              <span className="text-sm font-semibold">{selectedIds.size} selected</span>
+              <div className="flex-1" />
+              <button className="bg-white text-blue-700 text-xs font-semibold px-4 py-2 rounded-lg hover:bg-blue-50 transition-colors">
+                Recategorize
+              </button>
+              <button className="bg-white/15 text-white text-xs font-semibold px-4 py-2 rounded-lg hover:bg-white/25 transition-colors">
+                Save as Rule
+              </button>
+              <button onClick={() => setSelectedIds(new Set())} className="text-white/70 text-xs hover:text-white transition-colors px-2">
+                Clear
+              </button>
+            </div>
+          )}
+
+          {/* Drawer overlay */}
+          {drawerTx && (
+            <TransactionDrawer
+              tx={drawerTx}
+              role={role}
+              onResolve={handleResolve}
+              onClose={closeDrawer}
+            />
+          )}
+        </div>
+      );
+    }
+
+    // ═══════════════════════════════════════════════════════════════════
+    // REPORTS TAB — P&L statement + drill-down
+    // ═══════════════════════════════════════════════════════════════════
+
+    const PNL_LABEL_TO_CATEGORIES = {
+      'Product Revenue':       ['Revenue'],
+      'Other Income':          ['Other Income'],
+      'Cloud Infrastructure':  ['Cost of Goods Sold'],
+      'Payroll':               ['Payroll Expense'],
+      'Rent & Facilities':     ['Rent & Facilities'],
+      'Software & Technology': ['Software & Technology'],
+      'Advertising':           ['Advertising'],
+      'Employee Benefits':     ['Employee Benefits'],
+      'Sales & Marketing':     ['Sales & Marketing'],
+      'Travel':                ['Travel'],
+      'Meals & Entertainment': ['Meals & Entertainment'],
+      'Office & Admin':        ['Office & Admin', 'Office Supplies'],
+      'Payment Processing':    ['Payment Processing'],
+      'Interest Income':       ['Interest Income'],
+    };
+
+    const PNL_GROUP_HEADERS = {
+      REVENUE: 'REVENUE',
+      COGS:    'COST OF GOODS SOLD',
+      OPEX:    'OPERATING EXPENSES',
+    };
+
+    function CategoryDrillDown({ label, total, transactions, onClose, onOpenTx }) {
+      const count = transactions.length;
+      return (
+        <div className="fixed inset-0 z-40 flex justify-end">
+          <div className="absolute inset-0 bg-black/30 backdrop-fade" onClick={onClose} />
+          <div className="relative flex flex-col bg-white shadow-2xl overflow-hidden slide-in-right" style={{width: 480, maxWidth: '100%', height: '100%'}}>
+            <div className="px-5 py-4 border-b border-gray-200 shrink-0">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex-1 min-w-0">
+                  <p className="text-xs text-blue-600 font-semibold uppercase tracking-wide mb-1">P&L Drill-down</p>
+                  <h2 className="text-lg font-bold text-gray-900 truncate">{label}</h2>
+                  <p className="text-xs text-gray-500 mt-0.5">{count} transaction{count === 1 ? '' : 's'} · {BUSINESS.period}</p>
+                </div>
+                <button onClick={onClose} className="w-7 h-7 rounded-full flex items-center justify-center text-gray-400 hover:bg-gray-100 hover:text-gray-700 transition-colors shrink-0">
+                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                </button>
+              </div>
+
+              <div className="mt-4 pt-3 border-t border-gray-100 grid grid-cols-3 gap-2 text-center">
+                <div>
+                  <p className="text-xs text-gray-400 mb-0.5">Total</p>
+                  <p className="text-sm font-bold text-gray-900">{fmt(total)}</p>
+                </div>
+                <div>
+                  <p className="text-xs text-gray-400 mb-0.5">Count</p>
+                  <p className="text-sm font-bold text-gray-900">{count}</p>
+                </div>
+                <div>
+                  <p className="text-xs text-gray-400 mb-0.5">Avg</p>
+                  <p className="text-sm font-bold text-gray-900">{count > 0 ? fmt(Math.round(total / count)) : '—'}</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto no-scrollbar">
+              {count === 0 ? (
+                <div className="px-5 py-12 text-center text-sm text-gray-400">
+                  No transactions in this category
+                </div>
+              ) : (
+                transactions.map(tx => (
+                  <div
+                    key={tx.id}
+                    onClick={() => onOpenTx(tx)}
+                    className="flex items-center gap-3 px-5 py-3 border-b border-gray-100 hover:bg-blue-50/40 cursor-pointer transition-colors"
+                  >
+                    <div className="w-12 shrink-0 text-xs text-gray-500">{tx.date}</div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-gray-900 truncate">{tx.merchant}</p>
+                      <p className="text-xs text-gray-400 font-mono truncate">{tx.memo}</p>
+                    </div>
+                    <div className="shrink-0 flex items-center gap-2">
+                      {tx.status === 'pending-review' && <span className="w-1.5 h-1.5 rounded-full bg-amber-400" title="Needs review" />}
+                      {tx.status === 'flagged' && <span className="w-1.5 h-1.5 rounded-full bg-amber-500" title="Flagged" />}
+                      <span className={`text-sm font-semibold ${tx.dir === 'credit' ? 'text-emerald-600' : 'text-gray-800'}`}>
+                        {tx.dir === 'credit' ? '+' : '−'}{fmt(tx.amount)}
+                      </span>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    function ReportsTab({ role, demoResolved, drawerTx, openDrawer, closeDrawer, handleResolve }) {
+      const [drill, setDrill] = useState(null);
+
+      const effectiveTxns = ALL_TRANSACTIONS.map(tx => {
+        const r = demoResolved[tx.id];
+        return r ? { ...tx, ...r } : tx;
+      });
+
+      const txnsForLabel = (label) => {
+        const cats = PNL_LABEL_TO_CATEGORIES[label];
+        if (!cats) return [];
+        return effectiveTxns.filter(t => cats.includes(t.category));
+      };
+
+      const excludedTxns  = effectiveTxns.filter(t => t.category == null);
+      const excludedTotal = excludedTxns.reduce((s, t) => s + t.amount, 0);
+
+      const variance = (cur, prev) => {
+        if (prev === 0) return cur > 0 ? 'NEW' : '—';
+        const pct = ((cur - prev) / prev) * 100;
+        if (Math.abs(pct) < 0.5) return '—';
+        return (pct > 0 ? '+' : '') + Math.round(pct) + '%';
+      };
+
+      const varianceColor = (cur, prev, isExpense) => {
+        if (prev === 0 && cur > 0) return isExpense ? 'text-red-500' : 'text-emerald-600';
+        if (prev === 0) return 'text-gray-400';
+        const diff = cur - prev;
+        if (Math.abs(diff) < 1) return 'text-gray-400';
+        if (isExpense) return diff > 0 ? 'text-red-500' : 'text-emerald-600';
+        return diff > 0 ? 'text-emerald-600' : 'text-red-500';
+      };
+
+      const isExpense = (group) => group === 'OPEX' || group === 'COGS';
+
+      const openDrill = (label, total) => {
+        const txns = txnsForLabel(label);
+        const sortedTxns = [...txns].sort((a, b) =>
+          parseInt(a.date.split(' ')[1], 10) - parseInt(b.date.split(' ')[1], 10)
+        );
+        setDrill({ label, total, txns: sortedTxns });
+      };
+
+      const openExcludedDrill = () => {
+        setDrill({ label: 'Excluded — Uncategorized', total: excludedTotal, txns: excludedTxns });
+      };
+
+      return (
+        <div className="fade-in">
+          <Banner role={role} onCTA={() => {}} />
+
+          {/* Page header */}
+          <div className="px-6 pt-5 pb-4 bg-white border-b border-gray-200">
+            <div className="flex items-start justify-between mb-4 gap-4">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 mb-0.5">
+                  <h1 className="text-lg font-bold text-gray-900">Reports</h1>
+                  <span className="text-xs bg-amber-100 text-amber-700 px-2 py-0.5 rounded-full font-medium">Draft</span>
+                </div>
+                <p className="text-xs text-gray-500">{BUSINESS.period} · {BUSINESS.name}</p>
+              </div>
+              <button className="bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold px-4 py-2 rounded-lg transition-colors shrink-0">
+                {role === 'sbo' ? 'Approve P&L →' : role === 'bookkeeper' ? 'Finalize Books →' : 'Mark as Reviewed →'}
+              </button>
+            </div>
+
+            {/* Report type tabs */}
+            <div className="flex items-center gap-6 -mb-4 border-b-0">
+              <button className="text-sm font-semibold text-blue-700 border-b-2 border-blue-600 pb-2.5">
+                P&L Statement
+              </button>
+              <button disabled className="text-sm font-medium text-gray-400 pb-2.5 cursor-not-allowed flex items-center gap-1.5">
+                Balance Sheet
+                <span className="text-[10px] bg-gray-100 text-gray-400 px-1.5 py-0.5 rounded-full">Soon</span>
+              </button>
+              <button disabled className="text-sm font-medium text-gray-400 pb-2.5 cursor-not-allowed flex items-center gap-1.5">
+                Cash Flow
+                <span className="text-[10px] bg-gray-100 text-gray-400 px-1.5 py-0.5 rounded-full">Soon</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Excluded items callout */}
+          {excludedTxns.length > 0 && (
+            <div className="mx-6 mt-4 bg-amber-50 border border-amber-200 rounded-xl p-4 flex items-start gap-3">
+              <svg className="w-5 h-5 text-amber-500 mt-0.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+              </svg>
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-medium text-amber-900">{excludedTxns.length} transactions ({fmt(excludedTotal)}) excluded from this draft</p>
+                <p className="text-xs text-amber-700 mt-0.5">These items are uncategorized and won't appear in the P&L until resolved.</p>
+              </div>
+              <button onClick={openExcludedDrill} className="text-xs font-semibold text-amber-800 bg-amber-100 hover:bg-amber-200 px-3 py-1.5 rounded-lg transition-colors shrink-0 whitespace-nowrap">
+                View →
+              </button>
+            </div>
+          )}
+
+          {/* P&L Table */}
+          <div className="mx-6 my-4 bg-white border border-gray-200 rounded-xl overflow-hidden">
+            <div className="flex items-center px-5 py-2.5 bg-gray-50 border-b border-gray-200">
+              <div className="flex-1 text-xs font-medium text-gray-400 uppercase tracking-wide">Account</div>
+              <div className="w-24 shrink-0 text-xs font-medium text-gray-400 uppercase tracking-wide text-right">Apr 2026</div>
+              <div className="w-24 shrink-0 text-xs font-medium text-gray-400 uppercase tracking-wide text-right">Mar 2026</div>
+              <div className="w-24 shrink-0 text-xs font-medium text-gray-400 uppercase tracking-wide text-right">YTD 2026</div>
+              <div className="w-16 shrink-0 text-xs font-medium text-gray-400 uppercase tracking-wide text-right">Δ</div>
+            </div>
+
+            {PNL_ROWS.map((row, i) => {
+              const isFirstOfGroup = i === 0 || PNL_ROWS[i-1].group !== row.group;
+              const showGroupHeader = isFirstOfGroup && PNL_GROUP_HEADERS[row.group];
+              const clickable = row.indent === 1;
+              const expense = isExpense(row.group);
+
+              return (
+                <React.Fragment key={i}>
+                  {showGroupHeader && (
+                    <div className="px-5 py-2 bg-gray-50/50 border-b border-gray-100">
+                      <span className="text-xs font-bold text-gray-500 uppercase tracking-wider">{PNL_GROUP_HEADERS[row.group]}</span>
+                    </div>
+                  )}
+
+                  <div
+                    onClick={() => clickable && openDrill(row.label, row.cur)}
+                    className={`flex items-center px-5 py-2.5 border-b border-gray-100 transition-colors ${
+                      row.bold && row.highlight
+                        ? 'bg-blue-50/40 border-y border-blue-100'
+                        : row.bold
+                          ? 'bg-gray-50/70 border-t border-gray-200'
+                          : clickable
+                            ? 'hover:bg-blue-50/40 cursor-pointer group'
+                            : ''
+                    }`}
+                  >
+                    <div className="flex-1 flex items-center gap-1.5 min-w-0" style={{paddingLeft: row.indent * 24}}>
+                      <span className={`text-sm truncate ${row.bold ? 'font-semibold text-gray-900' : 'text-gray-700'}`}>
+                        {row.label}
+                        {row.foot && <sup className="text-gray-400 ml-0.5 font-normal">{row.foot}</sup>}
+                      </span>
+                      {row.warn && (
+                        <span className="text-amber-500 text-xs shrink-0" title="Variance > 15% vs prior month">⚠</span>
+                      )}
+                      {clickable && (
+                        <span className="text-xs text-blue-500 opacity-0 group-hover:opacity-100 transition-opacity ml-1 shrink-0">→</span>
+                      )}
+                    </div>
+                    <div className={`w-24 shrink-0 text-sm text-right tabular-nums ${row.bold ? 'font-bold text-gray-900' : 'text-gray-800'}`}>
+                      {fmt(row.cur)}
+                    </div>
+                    <div className={`w-24 shrink-0 text-sm text-right tabular-nums ${row.bold ? 'text-gray-700' : 'text-gray-500'}`}>
+                      {fmt(row.prev)}
+                    </div>
+                    <div className={`w-24 shrink-0 text-sm text-right tabular-nums ${row.bold ? 'text-gray-700' : 'text-gray-500'}`}>
+                      {fmt(row.ytd)}
+                    </div>
+                    <div className={`w-16 shrink-0 text-xs text-right font-medium ${varianceColor(row.cur, row.prev, expense)}`}>
+                      {variance(row.cur, row.prev)}
+                    </div>
+                  </div>
+                </React.Fragment>
+              );
+            })}
+          </div>
+
+          {/* Footnotes */}
+          <div className="mx-6 mb-6 text-xs text-gray-400 space-y-1 leading-relaxed">
+            <p>¹ Includes Gusto bi-weekly payroll runs (T02 + T33).</p>
+            <p>⚠ Variance &gt; 15% vs prior month — may need review.</p>
+            <p>All figures in USD. Click any line item to drill down to the underlying transactions.</p>
+          </div>
+
+          {/* CPA flagged callout (CPA only, when there are flagged items) */}
+          {role === 'cpa' && Object.values(demoResolved).some(r => r.flagged) && (
+            <div className="mx-6 mb-6 bg-blue-50 border border-blue-200 rounded-xl p-4">
+              <p className="text-xs font-semibold text-blue-800 mb-1">Flagged Items</p>
+              <p className="text-xs text-blue-700">
+                You've flagged {Object.values(demoResolved).filter(r => r.flagged).length} transaction(s) for the bookkeeper to address before close.
+              </p>
+            </div>
+          )}
+
+          {/* Drill-down panel */}
+          {drill && (
+            <CategoryDrillDown
+              label={drill.label}
+              total={drill.total}
+              transactions={drill.txns}
+              onClose={() => setDrill(null)}
+              onOpenTx={(tx) => openDrawer(tx)}
+            />
+          )}
+
+          {/* Transaction drawer (overlays drill-down when both open) */}
+          {drawerTx && (
+            <TransactionDrawer
+              tx={drawerTx}
+              role={role}
+              onResolve={handleResolve}
+              onClose={closeDrawer}
+            />
+          )}
+        </div>
+      );
+    }
+
+    // ═══════════════════════════════════════════════════════════════════
+    // RULES TAB
+    // ═══════════════════════════════════════════════════════════════════
+
+    function RuleRow({ rule, onToggle, onDelete }) {
+      const isAI = rule.createdBy.includes('AI');
+      return (
+        <div className={`flex items-start gap-4 px-5 py-4 border-b border-gray-100 hover:bg-gray-50/40 transition-colors ${rule.active ? '' : 'opacity-50'}`}>
+          {/* Toggle */}
+          <label className="relative inline-flex items-center cursor-pointer shrink-0 mt-1">
+            <input
+              type="checkbox"
+              checked={rule.active}
+              onChange={() => onToggle(rule.id)}
+              className="sr-only"
+            />
+            <div className={`w-9 h-5 rounded-full transition-colors relative ${rule.active ? 'bg-blue-600' : 'bg-gray-300'}`}>
+              <div
+                className="absolute top-0.5 w-4 h-4 bg-white rounded-full transition-all shadow-sm"
+                style={{left: rule.active ? 18 : 2}}
+              />
+            </div>
+          </label>
+
+          {/* Details */}
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h3 className="text-sm font-semibold text-gray-900">{rule.name}</h3>
+              {rule.isNew && (
+                <span className="text-xs bg-emerald-50 text-emerald-700 px-1.5 py-0.5 rounded-full font-medium">New</span>
+              )}
+              {isAI && (
+                <span className="text-xs bg-purple-50 text-purple-700 px-1.5 py-0.5 rounded-full font-medium flex items-center gap-1">
+                  <span className="w-1 h-1 rounded-full bg-purple-500" />AI
+                </span>
+              )}
+              {!rule.active && (
+                <span className="text-xs bg-gray-100 text-gray-500 px-1.5 py-0.5 rounded-full font-medium">Disabled</span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 text-xs text-gray-500 mt-1.5 flex-wrap">
+              <span className="font-medium text-gray-400">When:</span>
+              <span>{rule.dir} from</span>
+              <span className="font-mono bg-gray-100 px-1.5 py-0.5 rounded text-gray-700">{rule.vendor}</span>
+              {rule.memoKw && (
+                <>
+                  <span>· memo contains</span>
+                  <span className="font-mono bg-gray-100 px-1.5 py-0.5 rounded text-gray-700">{rule.memoKw}</span>
+                </>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 text-xs text-gray-500 mt-1 flex-wrap">
+              <span className="font-medium text-gray-400">Then:</span>
+              <span className="text-blue-700 font-medium">{rule.category}</span>
+            </div>
+            <div className="text-xs text-gray-400 mt-2">
+              Created by {rule.createdBy} · {rule.created}
+            </div>
+          </div>
+
+          {/* Stats */}
+          <div className="text-right shrink-0 w-24">
+            <p className="text-2xl font-bold text-gray-900 leading-tight">
+              {rule.applied}<span className="text-sm font-medium text-gray-400">×</span>
+            </p>
+            <p className="text-xs text-gray-400">applied</p>
+            <p className="text-xs text-gray-400 mt-1.5 truncate">Last {rule.lastApplied.replace(', 2026', '')}</p>
+          </div>
+
+          {/* Delete */}
+          <button
+            onClick={() => onDelete(rule.id)}
+            className="text-gray-300 hover:text-red-500 transition-colors mt-1 shrink-0 p-1"
+            title="Delete rule"
+          >
+            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6M1 7h22M9 7V4a1 1 0 011-1h4a1 1 0 011 1v3" />
+            </svg>
+          </button>
+        </div>
+      );
+    }
+
+    function AddRuleDrawer({ onSave, onClose }) {
+      const [vendor, setVendor]     = useState('');
+      const [memoKw, setMemoKw]     = useState('');
+      const [dir, setDir]           = useState('Debit');
+      const [category, setCategory] = useState(CATEGORIES[0]);
+
+      const canSave = vendor.trim().length > 0 && category;
+
+      const save = () => {
+        if (!canSave) return;
+        onSave({
+          id: 'R' + Date.now(),
+          name: `${vendor.trim()} → ${category}`,
+          vendor: vendor.trim(),
+          memoKw: memoKw.trim() || null,
+          dir,
+          category,
+          createdBy: 'Jana Berkankamp',
+          created: 'Apr 26, 2026',
+          applied: 0,
+          lastApplied: '—',
+          active: true,
+          isNew: true,
+        });
+      };
+
+      return (
+        <div className="fixed inset-0 z-50 flex justify-end">
+          <div className="absolute inset-0 bg-black/30 backdrop-fade" onClick={onClose} />
+          <div className="relative flex flex-col bg-white shadow-2xl overflow-hidden slide-in-right" style={{width: 440, maxWidth: '100%', height: '100%'}}>
+            {/* Header */}
+            <div className="px-5 py-4 border-b border-gray-200 shrink-0 flex items-start justify-between">
+              <div className="min-w-0">
+                <p className="text-xs text-blue-600 font-semibold uppercase tracking-wide mb-1">New Rule</p>
+                <h2 className="text-lg font-bold text-gray-900">Create categorization rule</h2>
+                <p className="text-xs text-gray-500 mt-0.5">Apply automatically to matching transactions going forward</p>
+              </div>
+              <button onClick={onClose} className="w-7 h-7 rounded-full flex items-center justify-center text-gray-400 hover:bg-gray-100 hover:text-gray-700 transition-colors shrink-0 ml-2">
+                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="flex-1 overflow-y-auto no-scrollbar p-5 space-y-5">
+              <div>
+                <h3 className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-3">When</h3>
+                <div className="space-y-3">
+                  <div>
+                    <label className="text-xs font-medium text-gray-600 block mb-1.5">Vendor name <span className="text-red-500">*</span></label>
+                    <input
+                      type="text"
+                      value={vendor}
+                      onChange={e => setVendor(e.target.value)}
+                      placeholder="e.g. Stripe"
+                      className="w-full text-sm border border-gray-200 rounded-lg px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-medium text-gray-600 block mb-1.5">Memo keyword <span className="text-gray-400 font-normal">(optional)</span></label>
+                    <input
+                      type="text"
+                      value={memoKw}
+                      onChange={e => setMemoKw(e.target.value)}
+                      placeholder="e.g. ADS"
+                      className="w-full text-sm border border-gray-200 rounded-lg px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                    />
+                    <p className="text-xs text-gray-400 mt-1">Match only when memo contains this text</p>
+                  </div>
+                  <div>
+                    <label className="text-xs font-medium text-gray-600 block mb-1.5">Direction</label>
+                    <div className="flex gap-2">
+                      <button
+                        onClick={() => setDir('Debit')}
+                        className={`flex-1 py-2.5 text-sm font-medium rounded-lg border-2 transition-colors ${dir === 'Debit' ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-gray-200 text-gray-500 hover:border-gray-300'}`}
+                      >
+                        Debit
+                      </button>
+                      <button
+                        onClick={() => setDir('Credit')}
+                        className={`flex-1 py-2.5 text-sm font-medium rounded-lg border-2 transition-colors ${dir === 'Credit' ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-gray-200 text-gray-500 hover:border-gray-300'}`}
+                      >
+                        Credit
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <h3 className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-3">Then categorize as</h3>
+                <select
+                  value={category}
+                  onChange={e => setCategory(e.target.value)}
+                  className="w-full text-sm border border-gray-200 rounded-lg px-3 py-2.5 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                >
+                  {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+                </select>
+              </div>
+
+              {canSave && (
+                <div className="bg-blue-50 border border-blue-100 rounded-xl p-4 fade-in">
+                  <p className="text-xs font-semibold text-blue-700 uppercase tracking-wide mb-2">Preview</p>
+                  <p className="text-sm text-blue-900 leading-relaxed">
+                    When a <strong>{dir.toLowerCase()}</strong> transaction from{' '}
+                    <span className="font-mono bg-blue-100 px-1.5 py-0.5 rounded">{vendor}</span>
+                    {memoKw && <> with memo containing <span className="font-mono bg-blue-100 px-1.5 py-0.5 rounded">{memoKw}</span></>}
+                    {' '}is detected, automatically categorize as <strong>{category}</strong>.
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="px-5 py-4 border-t border-gray-200 shrink-0 space-y-2">
+              <button
+                onClick={save}
+                disabled={!canSave}
+                className={`w-full py-3 rounded-xl text-sm font-semibold transition-colors ${canSave ? 'bg-blue-600 hover:bg-blue-700 text-white' : 'bg-gray-100 text-gray-400 cursor-not-allowed'}`}
+              >
+                Save Rule
+              </button>
+              <button onClick={onClose} className="w-full text-sm text-gray-500 hover:text-gray-700 py-2 transition-colors">
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    function RulesTab({ role, rules, setRules }) {
+      const [showAdd, setShowAdd] = useState(false);
+      const [filter, setFilter]   = useState('all');
+
+      const visibleRules = rules.filter(r => {
+        if (filter === 'active')   return r.active;
+        if (filter === 'inactive') return !r.active;
+        if (filter === 'ai')       return r.createdBy.includes('AI');
+        return true;
+      });
+
+      const totalApplied = rules.filter(r => r.active).reduce((s, r) => s + r.applied, 0);
+      const activeCount  = rules.filter(r => r.active).length;
+      const aiCount      = rules.filter(r => r.createdBy.includes('AI')).length;
+      const hoursSaved   = (totalApplied * 1.5 / 60).toFixed(1);
+
+      const toggleRule = (id) => setRules(prev => prev.map(r => r.id === id ? {...r, active: !r.active} : r));
+      const deleteRule = (id) => setRules(prev => prev.filter(r => r.id !== id));
+      const addRule    = (rule) => { setRules(prev => [...prev, rule]); setShowAdd(false); };
+
+      const filterPills = [
+        { key: 'all',      label: 'All',          count: rules.length },
+        { key: 'active',   label: 'Active',       count: activeCount },
+        { key: 'inactive', label: 'Disabled',     count: rules.length - activeCount },
+        { key: 'ai',       label: 'AI-suggested', count: aiCount },
+      ];
+
+      return (
+        <div className="fade-in">
+          <Banner role={role} onCTA={() => {}} />
+
+          {/* Page header */}
+          <div className="px-6 pt-5 pb-4 bg-white border-b border-gray-200">
+            <div className="flex items-start justify-between mb-4 gap-4">
+              <div className="min-w-0">
+                <h1 className="text-lg font-bold text-gray-900">Rules</h1>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  {activeCount} active rule{activeCount === 1 ? '' : 's'} · Applied {totalApplied}× this month · Saved ~{hoursSaved} hrs of manual review
+                </p>
+              </div>
+              <button
+                onClick={() => setShowAdd(true)}
+                className="bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold px-4 py-2 rounded-lg transition-colors flex items-center gap-1.5 shrink-0"
+              >
+                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m-8-8h16" />
+                </svg>
+                New Rule
+              </button>
+            </div>
+
+            {/* Filter pills */}
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {filterPills.map(({ key, label, count }) => (
+                <button
+                  key={key}
+                  onClick={() => setFilter(key)}
+                  className={`flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-full transition-colors ${
+                    filter === key
+                      ? 'bg-blue-600 text-white'
+                      : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                  }`}
+                >
+                  {label}
+                  <span className={`text-xs px-1.5 py-0.5 rounded-full font-semibold ${filter === key ? 'bg-white/25 text-white' : 'bg-white text-gray-500'}`}>
+                    {count}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Rules list */}
+          <div className="bg-white">
+            {visibleRules.length === 0 ? (
+              <div className="px-5 py-16 text-center">
+                <div className="w-12 h-12 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-3">
+                  <svg className="w-5 h-5 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+                  </svg>
+                </div>
+                <p className="text-sm font-medium text-gray-700">No rules in this view</p>
+                <p className="text-xs text-gray-400 mt-1">
+                  {filter === 'inactive' ? 'No disabled rules — all your rules are active.' :
+                   filter === 'ai' ? 'No AI-suggested rules yet.' :
+                   'Create your first rule to start automating.'}
+                </p>
+              </div>
+            ) : (
+              visibleRules.map(rule => (
+                <RuleRow key={rule.id} rule={rule} onToggle={toggleRule} onDelete={deleteRule} />
+              ))
+            )}
+          </div>
+
+          {/* Info card */}
+          <div className="mx-6 my-4 bg-blue-50 border border-blue-100 rounded-xl p-4 flex items-start gap-3">
+            <div className="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center shrink-0">
+              <svg className="w-4 h-4 text-blue-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-semibold text-blue-900 mb-1">How rules work</p>
+              <p className="text-xs text-blue-800 leading-relaxed">
+                Rules apply automatically to matching transactions on import. The agent suggests rules based on patterns it sees, and you can also create them manually or save them when resolving a flagged transaction.
+              </p>
+            </div>
+          </div>
+
+          {/* Add Rule drawer */}
+          {showAdd && <AddRuleDrawer onSave={addRule} onClose={() => setShowAdd(false)} />}
+        </div>
+      );
+    }
+
+    // ═══════════════════════════════════════════════════════════════════
+    // PLACEHOLDER TAB
+    // ═══════════════════════════════════════════════════════════════════
+
+    function PlaceholderTab({ label }) {
+      return (
+        <div className="flex-1 flex items-center justify-center fade-in" style={{minHeight:'calc(100vh - 112px)'}}>
+          <div className="text-center">
+            <div className="w-14 h-14 bg-gray-100 rounded-2xl flex items-center justify-center mx-auto mb-4">
+              <svg className="w-6 h-6 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
+              </svg>
+            </div>
+            <p className="text-sm font-semibold text-gray-700">{label}</p>
+            <p className="text-xs text-gray-400 mt-1">Coming in the next build</p>
+          </div>
+        </div>
+      );
+    }
+
+    // ═══════════════════════════════════════════════════════════════════
+    // APP ROOT
+    // ═══════════════════════════════════════════════════════════════════
+
+    function App() {
+      const [role, setRole]                 = useState('sbo');
+      const [activeTab, setActiveTab]       = useState('home');
+      const [drawerTx, setDrawerTx]         = useState(null);
+      const [demoResolved, setDemoResolved] = useState({});
+      const [selectedIds, setSelectedIds]   = useState(new Set());
+      const [rules, setRules]               = useState(RULES.map(r => ({ ...r, active: true })));
+
+      const handleRoleChange = (r) => {
+        setRole(r);
+        setActiveTab('home');
+        setDrawerTx(null);
+        setSelectedIds(new Set());
+      };
+
+      const openDrawer  = (tx) => setDrawerTx(tx);
+      const closeDrawer = ()   => setDrawerTx(null);
+      const handleResolve = (txId, info) => {
+        setDemoResolved(prev => ({ ...prev, [txId]: info }));
+        setSelectedIds(prev => {
+          const next = new Set(prev);
+          next.delete(txId);
+          return next;
+        });
+        setDrawerTx(null);
+
+        // Auto-create rule when drawer requested it
+        if (info.ruleCreated) {
+          const tx = ALL_TRANSACTIONS.find(t => t.id === txId);
+          if (tx) {
+            setRules(prev => {
+              const dupe = prev.some(r =>
+                r.vendor.toLowerCase() === tx.merchant.toLowerCase() &&
+                r.category === info.category
+              );
+              if (dupe) return prev;
+              const maxId = prev.reduce((m, r) => {
+                const n = parseInt(r.id.replace(/\D/g, ''), 10);
+                return Number.isFinite(n) ? Math.max(m, n) : m;
+              }, 0);
+              return [...prev, {
+                id: 'R' + (maxId + 1),
+                name: `${tx.merchant} → ${info.category}`,
+                vendor: tx.merchant,
+                memoKw: null,
+                dir: tx.dir === 'debit' ? 'Debit' : 'Credit',
+                category: info.category,
+                createdBy: info.resolvedBy,
+                created: 'Apr 26, 2026',
+                applied: 1,
+                lastApplied: tx.date + ', 2026',
+                active: true,
+                isNew: true,
+              }];
+            });
+          }
+        }
+      };
+
+      const tabLabel = (id) => {
+        if (id === 'review') return role === 'sbo' ? 'Needs Your Input' : role === 'bookkeeper' ? 'Review Queue' : 'Flagged Items';
+        return { home:'Home', transactions:'Transactions', reports:'Reports', rules:'Rules' }[id] || id;
+      };
+
+      const renderTab = () => {
+        if (activeTab === 'home')   return <HomeTab role={role} setActiveTab={setActiveTab} />;
+        if (activeTab === 'review') return (
+          <ReviewQueueTab
+            role={role}
+            demoResolved={demoResolved}
+            drawerTx={drawerTx}
+            openDrawer={openDrawer}
+            closeDrawer={closeDrawer}
+            handleResolve={handleResolve}
+            selectedIds={selectedIds}
+            setSelectedIds={setSelectedIds}
+            setActiveTab={setActiveTab}
+          />
+        );
+        if (activeTab === 'transactions') return (
+          <TransactionsTab
+            role={role}
+            demoResolved={demoResolved}
+            drawerTx={drawerTx}
+            openDrawer={openDrawer}
+            closeDrawer={closeDrawer}
+            handleResolve={handleResolve}
+            selectedIds={selectedIds}
+            setSelectedIds={setSelectedIds}
+          />
+        );
+        if (activeTab === 'reports') return (
+          <ReportsTab
+            role={role}
+            demoResolved={demoResolved}
+            drawerTx={drawerTx}
+            openDrawer={openDrawer}
+            closeDrawer={closeDrawer}
+            handleResolve={handleResolve}
+          />
+        );
+        if (activeTab === 'rules') return (
+          <RulesTab
+            role={role}
+            rules={rules}
+            setRules={setRules}
+          />
+        );
+        return <PlaceholderTab label={tabLabel(activeTab)} />;
+      };
+
+      return (
+        <div className="min-h-screen bg-gray-50">
+          <TopBar role={role} setRole={handleRoleChange} />
+          <Sidebar role={role} activeTab={activeTab} setActiveTab={setActiveTab} />
+          <main className="pt-14 flex flex-col" style={{marginLeft:192, minHeight:'100vh'}}>
+            {renderTab()}
+          </main>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>
